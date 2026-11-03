@@ -438,8 +438,19 @@ export function aMovimientos(resumen, accountId = null) {
     // resumen la cargaba de nuevo: una compra en doce cuotas entraba doce
     // veces. Para esas, la clave es la compra —fecha, comprobante y cantidad
     // de cuotas—, igual en todos los resumenes.
+    //
+    // Y SIN el importe cuando hay comprobante: el banco reparte el redondeo
+    // entre las cuotas —12.466,66 las dos primeras y 12.466,68 la ultima—,
+    // asi que el total reconstruido cambia segun de que resumen salga. Con el
+    // importe adentro de la clave, la misma compra volvia a entrar igual.
+    //
+    // Sin comprobante —lo pegado de la app no siempre lo trae— hace falta
+    // algo mas para no confundir dos compras del mismo dia: el comercio y el
+    // importe redondeado al peso, que el redondeo de las cuotas no mueve.
     const base = c.cuota
-      ? `${resumen.marca}:cuotas:${c.fecha}:${c.comprobante || '-'}:${c.cuota.total}:${monto}`
+      ? (c.comprobante
+          ? `${resumen.marca}:cuotas:${c.fecha}:${c.comprobante}:${c.cuota.total}`
+          : `${resumen.marca}:cuotas:${c.fecha}:${c.comercio}:${c.cuota.total}:${Math.round(monto)}`)
       : `${resumen.marca}:${resumen.ciclo?.cierre || ''}:${c.fecha}:` +
         `${c.comprobante || '-'}:${monto}`;
     const n = (vistos.get(base) || 0) + 1;

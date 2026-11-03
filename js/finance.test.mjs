@@ -2301,4 +2301,56 @@ t('decir "pagué el total" salda el resumen aunque sobre lo cargado', () => {
   assert.equal(F.brechaDeTarjeta(txs, TJR, '2026-10', total).dif, -100000);
 });
 
+// =====================================================================
+// UNA COMPRA EN CUOTAS SE RECONOCE EN EL RESUMEN SIGUIENTE
+//
+// Aparece en todos los resumenes hasta que se termina de pagar. Si no se la
+// reconoce, cada mes vuelve a preguntar por el total y la cantidad de cuotas
+// de algo que ya esta cargado.
+// =====================================================================
+const COMPRA = { id: 'vieja', account_id: 'tj', tipo: 'gasto', moneda: 'ARS',
+                 fecha: '2026-08-22', comercio: 'MERPAGO*SOMOSLOSJUGUETES',
+                 monto: 37399.98, cuotas: 3, fuente: 'resumen' };
+const DEL_RESUMEN = { account_id: 'tj', tipo: 'gasto', moneda: 'ARS',
+                      fecha: '2026-08-22', comercio: 'MERPAGO*SOMOSLOSJUGUETES',
+                      monto: 37400.04, cuotas: 3 };
+
+t('la reconoce aunque haya venido de otro resumen', () => {
+  // `duplicadoManual` solo mira las cargadas a mano. La que ya esta casi
+  // siempre vino de un resumen anterior, asi que nadie la miraba.
+  assert.equal(F.duplicadoManual(DEL_RESUMEN, [COMPRA]), null);
+  assert.ok(F.compraEnCuotasYaCargada(DEL_RESUMEN, [COMPRA]));
+});
+
+t('el redondeo que el banco reparte entre las cuotas no la despista', () => {
+  // 12.466,66 las dos primeras y 12.466,68 la ultima: el total reconstruido
+  // sale distinto segun de que resumen se lea.
+  assert.ok(F.compraEnCuotasYaCargada({ ...DEL_RESUMEN, monto: 37399.98 }, [COMPRA]));
+  assert.ok(F.compraEnCuotasYaCargada({ ...DEL_RESUMEN, monto: 37400.04 }, [COMPRA]));
+});
+
+t('reconoce la que quedo guardada con el importe de UNA cuota', () => {
+  // Entraron asi todas las que se importaron antes de que eso se arreglara, y
+  // son justo las que el resumen siguiente vuelve a traer.
+  const mal = { ...COMPRA, monto: 12466.68 };
+  assert.ok(F.compraEnCuotasYaCargada(DEL_RESUMEN, [mal]));
+});
+
+t('no confunde dos compras distintas del mismo dia', () => {
+  const otra = { ...COMPRA, id: 'otra', comercio: 'OTRA TIENDA', monto: 150000 };
+  assert.equal(F.compraEnCuotasYaCargada(DEL_RESUMEN, [otra]), null);
+});
+
+t('ni una compra de otra fecha, otra tarjeta o en otras cuotas', () => {
+  assert.equal(F.compraEnCuotasYaCargada(DEL_RESUMEN, [{ ...COMPRA, fecha: '2026-08-21' }]), null);
+  assert.equal(F.compraEnCuotasYaCargada(DEL_RESUMEN, [{ ...COMPRA, account_id: 'otra' }]), null);
+  assert.equal(F.compraEnCuotasYaCargada(DEL_RESUMEN, [{ ...COMPRA, cuotas: 6 }]), null);
+  assert.equal(F.compraEnCuotasYaCargada(DEL_RESUMEN, [{ ...COMPRA, moneda: 'USD' }]), null);
+});
+
+t('un consumo de un solo pago no entra por esta puerta', () => {
+  const uno = { ...DEL_RESUMEN, cuotas: 1 };
+  assert.equal(F.compraEnCuotasYaCargada(uno, [{ ...COMPRA, cuotas: 1 }]), null);
+});
+
 console.log(`\n${ok} pruebas OK`);

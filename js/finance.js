@@ -1006,6 +1006,62 @@ export function ultimoPagado(recurringId, pagos, antesDe = null) {
  * Solo mira los cargados a mano: entre dos automaticos ya no puede haber
  * repetidos, porque cada uno trae su identificador de origen.
  */
+/**
+ * La misma compra en cuotas, ya cargada, venga de donde venga.
+ *
+ * `duplicadoManual` solo mira filas cargadas a mano: las importadas se
+ * deduplican por su clave externa. Eso alcanza mientras la clave no cambie,
+ * y con una compra en cuotas cambiaba —el banco reparte el redondeo, asi que
+ * el total reconstruido sale distinto segun de que resumen se lea—. Entonces
+ * la compra ya estaba, pero como estaba con `fuente: 'resumen'` nadie la
+ * miraba, y el resumen del mes siguiente volvia a preguntar por el total y
+ * la cantidad de cuotas de algo ya cargado.
+ *
+ * Una compra en cuotas se reconoce sola: la misma tarjeta, la misma fecha de
+ * compra y la misma cantidad de cuotas. El importe entra con tolerancia de un
+ * peso por cuota, que es de sobra para el redondeo y de menos para confundir
+ * dos compras distintas.
+ */
+export function compraEnCuotasYaCargada(tx, existentes) {
+  const n = Number(tx.cuotas) || 1;
+  if (n <= 1) return null;
+  const monto = Math.abs(Number(tx.monto) || 0);
+  if (!monto) return null;
+
+  const cuota = monto / n;
+  return existentes.find(e => {
+    if (e.id === tx.id) return false;
+    if ((Number(e.cuotas) || 1) !== n) return false;
+    if (e.fecha !== tx.fecha) return false;           // la fecha de la COMPRA, no la del resumen
+    if ((e.moneda || 'ARS') !== (tx.moneda || 'ARS')) return false;
+    if (e.tipo !== tx.tipo) return false;
+    if (e.account_id && tx.account_id && e.account_id !== tx.account_id) return false;
+
+    const suyo = Math.abs(Number(e.monto) || 0);
+    // El importe, con un peso de tolerancia por cuota: de sobra para el
+    // redondeo que el banco reparte, de menos para confundir dos compras.
+    if (Math.abs(suyo - monto) <= n) return true;
+    // O el mismo comercio. La fecha de compra, la tarjeta y en cuantas
+    // cuotas es ya identifican bastante; el nombre termina de decidirlo. No
+    // se da por hecho: va a la lista donde se confirma de a una.
+    if (mismoComercio(e, tx)) return true;
+    // O el caso conocido: la fila guardada tiene el importe de LA CUOTA
+    // donde va el de la compra. Entraron asi todas las que se importaron
+    // antes de que eso se arreglara, y son justo las que el resumen del mes
+    // siguiente vuelve a traer.
+    return Math.abs(suyo - cuota) <= 1;
+  }) || null;
+}
+
+/** Dos nombres de comercio que son el mismo, aunque uno venga cortado. */
+function mismoComercio(a, b) {
+  const limpio = x => String(x.comercio || x.descripcion || '')
+    .toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const x = limpio(a), y = limpio(b);
+  if (x.length < 4 || y.length < 4) return false;
+  return x.startsWith(y) || y.startsWith(x);
+}
+
 export function duplicadoManual(tx, existentes, { dias = 4, centavos = 1 } = {}) {
   const monto = Math.abs(Number(tx.monto) || 0);
   if (!monto) return null;

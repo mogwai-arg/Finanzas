@@ -223,7 +223,15 @@ export function formImportarResumen(yaBajado = null) {
           h('div.s', 'ya cargado: ' +
             unDato(previo.fecha, previo.comercio || previo.descripcion,
                    previo.monto, previo.moneda || 'ARS',
-                   previo.account_id ? '' : ' · sin cuenta')));
+                   ((Number(previo.cuotas) || 1) > 1 ? ` · ${previo.cuotas} cuotas` : '') +
+                   (previo.account_id ? '' : ' · sin cuenta'))),
+          // Cambiarle el importe a algo que ya estaba cargado no se hace en
+          // silencio, por mas que el de antes este mal.
+          esElImporteDeUnaCuota(previo, m)
+            ? h('div.s', { style: { color: 'var(--amb)' } },
+                'eso es el importe de una cuota, no el de la compra: se corrige a ' +
+                plata(Math.round(m.monto), m.moneda))
+            : null);
         return h('label.li', { style: { padding: '11px 0', alignItems: 'flex-start' } },
           dosLineas, chk);
       })),
@@ -403,7 +411,13 @@ function planear(nuevos, cuentaId, decisiones = null) {
 
   for (const m of nuevos) {
     const candidatos = state.transactions.filter(t => !tomados.has(t.id));
-    const previo = F.duplicadoManual({ ...m, account_id: cuentaId }, candidatos);
+    const conCuenta = { ...m, account_id: cuentaId };
+    // Una compra en cuotas se busca aparte y entre TODAS las filas, no solo
+    // las cargadas a mano: la misma compra aparece en todos los resumenes
+    // hasta que se termina de pagar, y la que ya esta cargada casi siempre
+    // vino de un resumen anterior.
+    const previo = F.duplicadoManual(conCuenta, candidatos) ||
+                   F.compraEnCuotasYaCargada(conCuenta, candidatos);
     // El parecido es por importe y fecha, y eso no alcanza para estar
     // seguro: dos cafes del mismo dia por el mismo precio son dos cafes.
     // Quien sabe es el que los hizo, asi que se pregunta y esto obedece.
@@ -413,6 +427,12 @@ function planear(nuevos, cuentaId, decisiones = null) {
       tomados.add(previo.id);
       filas.push({ ...previo, account_id: cuentaId, externo_id: m.externo_id,
                    cuotas: m.cuotas, fecha: m.fecha, fuente: 'resumen',
+                   // Si lo guardado era el importe de UNA cuota, manda el del
+                   // resumen: la compra vale lo que el banco cobro en total, y
+                   // ese importe guardado es el bug viejo, no una decision de
+                   // nadie. En cualquier otro caso se respeta lo que estaba:
+                   // quien lo cargo tenia el ticket a la vista.
+                   monto: esElImporteDeUnaCuota(previo, m) ? m.monto : previo.monto,
                    revisado: m.cuotas <= 1 });
       adoptados++;
     } else {
@@ -420,6 +440,14 @@ function planear(nuevos, cuentaId, decisiones = null) {
     }
   }
   return { filas, adoptados, pares };
+}
+
+/** Si lo guardado es una cuota y no la compra entera. */
+function esElImporteDeUnaCuota(previo, m) {
+  const n = Number(m.cuotas) || 1;
+  if (n <= 1) return false;
+  const suyo = Math.abs(Number(previo.monto) || 0);
+  return Math.abs(suyo - Math.abs(Number(m.monto) || 0) / n) <= 1;
 }
 
 // Las fechas nuevas se suman a las que ya estaban, sin repetir cierres.

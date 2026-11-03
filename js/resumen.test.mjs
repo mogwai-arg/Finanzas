@@ -421,5 +421,39 @@ t('un resumen de verdad sigue leyendose como resumen', () => {
   igual(parseResumen(VP).consumos.length, 10);
 });
 
+t('la misma compra en cuotas tiene la misma llave en todos los resumenes', () => {
+  // El banco reparte el redondeo: 12.466,66 las dos primeras cuotas y
+  // 12.466,68 la ultima. Con el importe adentro de la llave, el resumen
+  // siguiente la cargaba como una compra nueva.
+  const resumen = (importe, nro, cierre) => ({
+    marca: 'visa', ciclo: { cierre },
+    consumos: [{ fecha: '2026-08-22', comercio: 'JUGUETERIA', comprobante: '311338',
+                 cuota: { nro, total: 3 }, ars: importe, usd: null }] });
+  const sep = aMovimientos(resumen(12466.66, 2, '2026-09-01'), 'tj')[0];
+  const oct = aMovimientos(resumen(12466.68, 3, '2026-10-01'), 'tj')[0];
+  igual(sep.externo_id, oct.externo_id);
+  igual(sep.externo_id, 'visa:cuotas:2026-08-22:311338:3');
+});
+
+t('sin comprobante la llave lleva comercio e importe, para no mezclar dos', () => {
+  // Lo pegado de la app no siempre trae el comprobante. El importe va
+  // redondeado al peso: el redondeo de las cuotas mueve centavos.
+  const sin = (importe, comercio) => aMovimientos({
+    marca: 'pegado', ciclo: null,
+    consumos: [{ fecha: '2026-08-22', comercio, comprobante: null,
+                 cuota: { nro: 1, total: 3 }, ars: importe, usd: null }] }, 'tj')[0];
+  igual(sin(12466.66, 'UNO').externo_id, sin(12466.68, 'UNO').externo_id);
+  distinto(sin(12466.66, 'UNO').externo_id, sin(12466.66, 'DOS').externo_id);
+});
+
+t('un consumo de un solo pago sigue llevando el cierre en la llave', () => {
+  // Ahi cada resumen trae los suyos y hay que poder distinguirlos.
+  const uno = cierre => aMovimientos({
+    marca: 'visa', ciclo: { cierre },
+    consumos: [{ fecha: '2026-09-15', comercio: 'KIOSCO', comprobante: '900',
+                 cuota: null, ars: 5000, usd: null }] }, 'tj')[0];
+  distinto(uno('2026-10-01').externo_id, uno('2026-11-01').externo_id);
+});
+
 console.log(`\n${ok} pruebas OK${fallo ? `, ${fallo} FALLAN` : ''}\n`);
 process.exit(fallo ? 1 : 0);
