@@ -91,7 +91,7 @@ function losEspejos() {
  * pesando para siempre.
  */
 function confirmarTodo(pend, alTerminar) {
-  return h('button.btn.sec', { onclick: async () => {
+  return h('button.btn.sec', { style: { marginBottom: '14px' }, onclick: async () => {
     if (!await confirmar(`¿Dar por buenos los ${pend.length} que quedan? ` +
       'Quedan cargados tal como están; siempre los podés editar después.',
       'Confirmar todos', { peligro: false })) return;
@@ -111,10 +111,14 @@ function pintar(cont, pend, i) {
       h('button.btn.sec', { onclick: () => irA('/hoy') }, 'Volver a Hoy')));
     return;
   }
-  cont.append(tarjeta(pend[i], i, pend.length, () => pintar(cont, pend, i + 1)));
+  // La salida va ARRIBA de la tarjeta. Abajo quedaba a 918 px en un telefono
+  // de 844: para encontrarla habia que pasar por todo lo que uno justamente
+  // no quiere hacer, asi que para el que no queria revisar nada no existia.
+  //
   // Solo cuando quedan varios: con dos o tres, revisarlos es mas rapido.
   const quedan = pend.slice(i);
   if (quedan.length >= 6) cont.append(confirmarTodo(quedan, () => irA('/hoy')));
+  cont.append(tarjeta(pend[i], i, pend.length, () => pintar(cont, pend, i + 1)));
 }
 
 function tarjeta(tx, i, total, siguiente) {
