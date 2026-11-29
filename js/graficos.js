@@ -88,6 +88,39 @@ export function barrasPorMes(serie, { moneda = 'ARS', alto = 132, alElegir } = {
   return cols;
 }
 
+/**
+ * Una barra por mes, de una sola serie.
+ *
+ * `barrasPorMes` dibuja dos barras agrupadas porque contesta "entro mas de lo
+ * que salio". Cuando el dato es uno solo —lo que vino cada resumen— la
+ * segunda barra no existe, y pasarle un cero la dibuja igual: media columna
+ * vacia al lado de cada mes, y una leyenda que nombra una serie que no hay.
+ *
+ * Cada mes es un boton y arranca elegido el ultimo, que es el que se paga
+ * ahora. En un telefono no hay hover: sin tocar la barra no hay forma de
+ * saber cuanto vale.
+ */
+export function barrasDeMeses(serie, { moneda = 'ARS', alto = 132, alElegir } = {}) {
+  const max = Math.max(...serie.map(m => m.monto), 1);
+  let elegido = serie.length - 1;
+
+  const cols = h('div.gr-meses');
+  const pintar = () => {
+    cols.replaceChildren(...serie.map((m, i) => h('button.gr-mes', {
+      'aria-pressed': String(i === elegido),
+      'aria-label': `${m.nombre}: ${plata(Math.round(m.monto), moneda)}`,
+      onclick: () => { elegido = i; pintar(); alElegir && alElegir(serie[i]); }
+    },
+      h('div.gr-par', { style: { height: alto + 'px' } },
+        h('div', { class: 'gr-col out',
+                   style: { height: Math.max(m.monto > 0 ? 2 : 0, (m.monto / max) * 100) + '%' } })),
+      h('div.gr-mesnom', { class: 'gr-mesnom' + (m.ultimo ? ' hoy' : '') }, m.nombre))));
+  };
+  pintar();
+  if (alElegir) alElegir(serie[elegido]);
+  return cols;
+}
+
 /** La leyenda: con dos series, la identidad nunca puede ser solo el color. */
 export const leyenda = (...pares) =>
   h('div.gr-leyenda', pares.map(([clase, texto]) =>

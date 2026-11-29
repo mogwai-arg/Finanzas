@@ -2353,4 +2353,116 @@ t('un consumo de un solo pago no entra por esta puerta', () => {
   assert.equal(F.compraEnCuotasYaCargada(uno, [{ ...COMPRA, cuotas: 1 }]), null);
 });
 
+console.log('\nComo vienen los resumenes mes a mes');
+
+// Cierra el 20 y vence el 10 del mes siguiente: una compra del 1 de septiembre
+// entra en el resumen que se paga en octubre.
+const TJH = { id: 'tjh', tipo: 'credito', nombre: 'Tarjeta', cierre_dia: 20, vencimiento_dia: 10 };
+const gastoTj = (fecha, monto, moneda = 'ARS') =>
+  ({ id: fecha + monto, account_id: 'tjh', tipo: 'gasto', fecha, monto, moneda, cuotas: 1 });
+const HOY_H = d('2026-11-29');
+const SERIE_TXS = [
+  gastoTj('2026-06-01', 100000),  // vence en 2026-07
+  gastoTj('2026-08-01', 4000),    // vence en 2026-09
+  gastoTj('2026-09-01', 3000),    // 2026-10
+  gastoTj('2026-10-01', 2000),    // 2026-11
+  gastoTj('2026-11-01', 1000)     // 2026-12
+];
+const HIST = F.historialDeTarjetas(SERIE_TXS, [TJH], HOY_H);
+
+t('llega hasta el resumen que se paga el mes que viene, que ya cerro', () => {
+  assert.equal(HIST[HIST.length - 1].periodo, '2026-12');
+  assert.equal(HIST[HIST.length - 1].total, 1000);
+});
+
+t('arranca en el primer mes con datos y no en ceros inventados', () => {
+  // Pedimos seis meses contando desde 2026-07, pero si el primero estuviera
+  // vacio no tendria que aparecer. Aca el primero SI tiene plata.
+  assert.equal(HIST[0].periodo, '2026-07');
+  const sinJulio = F.historialDeTarjetas(SERIE_TXS.slice(1), [TJH], HOY_H);
+  assert.equal(sinJulio[0].periodo, '2026-09');
+  assert.equal(sinJulio.length, 4);
+});
+
+t('un mes sin consumos en el medio sigue siendo un mes', () => {
+  // Agosto esta en cero de verdad: sacarlo correria los otros y la pendiente
+  // diria que se gasta menos por mes de lo que se gasta.
+  assert.deepEqual(HIST.map(m => m.periodo),
+    ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']);
+  assert.equal(HIST[1].total, 0);
+});
+
+t('los dolares van aparte y no se suman a los pesos', () => {
+  const con = F.historialDeTarjetas([...SERIE_TXS, gastoTj('2026-11-02', 50, 'USD')], [TJH], HOY_H);
+  const dic = con[con.length - 1];
+  assert.equal(dic.total, 1000);
+  assert.equal(dic.usd, 50);
+  assert.equal(dic.porTarjeta[0].nombre, 'Tarjeta');
+});
+
+t('una tarjeta dada de baja no inventa una columna vacia', () => {
+  const con = F.historialDeTarjetas(SERIE_TXS, [TJH, { ...TJH, id: 'x', activo: false }], HOY_H);
+  assert.equal(con[0].porTarjeta.length, 1);
+});
+
+t('las barras miden lo cargado, los seis meses con la misma vara', () => {
+  // Si un mes valiera lo que dijo el banco y el de al lado lo cargado, la
+  // diferencia entre dos barras seria la diferencia entre dos formas de
+  // contar y el grafico no compararia nada.
+  const dec = { tjh: { '2026-12': { ARS: { monto: 900, cuando: '2026-11-25' } } } };
+  const con = F.historialDeTarjetas(SERIE_TXS, [TJH], HOY_H, { declarados: dec });
+  const dic = con[con.length - 1];
+  assert.equal(dic.total, 1000);
+  assert.equal(dic.porTarjeta[0].monto, 1000);
+});
+
+t('pero el numero del banco viaja al lado para poder decirlo', () => {
+  // Que no coincida es un dato: o sobran consumos o falta cargar el resumen.
+  const dec = { tjh: { '2026-12': { ARS: { monto: 900, cuando: '2026-11-25' } } } };
+  const con = F.historialDeTarjetas(SERIE_TXS, [TJH], HOY_H, { declarados: dec });
+  assert.equal(con[con.length - 1].porTarjeta[0].banco, 900);
+  // Tal cual se anoto: un resumen cerrado ya no crece, asi que no se le suma
+  // lo comprado despues. Sumarlo contaria dos veces el mismo resumen.
+  const tarde = { tjh: { '2026-12': { ARS: { monto: 900, cuando: '2026-10-01' } } } };
+  assert.equal(F.historialDeTarjetas(SERIE_TXS, [TJH], HOY_H, { declarados: tarde })
+    .at(-1).porTarjeta[0].banco, 900);
+  // Sin nada anotado no hay con que discutir.
+  assert.equal(HIST.at(-1).porTarjeta[0].banco, null);
+});
+
+console.log('\nSi viene bajando y cuanto por mes');
+
+t('compara el ultimo contra el promedio de los tres anteriores', () => {
+  const tend = F.tendenciaDeTarjetas(HIST);
+  assert.equal(tend.desde, '2026-09');
+  assert.equal(tend.hasta, '2026-12');
+  assert.equal(tend.promedio, 3000);      // 4000, 3000 y 2000
+  assert.equal(tend.pct, -66.67);
+  assert.equal(tend.pctMes, -50);         // contra noviembre solo
+  assert.equal(tend.porMes, -1000);
+  assert.equal(tend.baja, true);
+});
+
+t('la ventana corta deja afuera los meses a medio cargar del principio', () => {
+  // Julio tiene 100.000 de un mes que se cargo entero de una vez. Metido en
+  // el promedio diria que el gasto se desplomo un 99 %, que es mentira: lo
+  // que cambio fueron los datos, no la plata.
+  assert.equal(F.tendenciaDeTarjetas(HIST).pct, -66.67);
+  assert.ok(F.tendenciaDeTarjetas(HIST, { ventana: 6 }).pct < -90);
+});
+
+t('con un solo mes no se opina', () => {
+  assert.equal(F.tendenciaDeTarjetas(HIST.slice(-1)), null);
+  assert.equal(F.tendenciaDeTarjetas([]), null);
+});
+
+t('si los anteriores dan cero no se divide por cero', () => {
+  const tend = F.tendenciaDeTarjetas([
+    { periodo: '2026-11', total: 0 }, { periodo: '2026-12', total: 500 }]);
+  assert.equal(tend.pct, null);
+  assert.equal(tend.pctMes, null);
+  assert.equal(tend.porMes, 500);
+  assert.equal(tend.baja, false);
+});
+
 console.log(`\n${ok} pruebas OK`);

@@ -361,6 +361,92 @@ export function saldoDeclarado(declarados, tarjetaId, per, moneda = 'ARS') {
  * que hay que pagar, y encima un "$ 0". Y no pasaba nunca al ciclo en curso,
  * asi que se veia congelada en un resumen viejo y ya saldado.
  */
+/**
+ * Cuanto vino cada resumen, mes a mes.
+ *
+ * Por periodo de VENCIMIENTO, que es como se identifica un resumen en toda la
+ * app y es el mes en que esa plata sale. El total y el desglose por tarjeta:
+ * el total puede estar bajando mientras una tarjeta sola sube, y eso visto
+ * solo en el total no se ve.
+ *
+ * Arranca en el primer resumen con algo. Los meses de antes no son meses
+ * baratos, son meses sin cargar, y puestos en un grafico se leen como una
+ * caida que nunca existio.
+ *
+ * Las barras miden SIEMPRE lo cargado, los seis meses con la misma vara. Un
+ * grafico donde un mes vale lo que dijo el banco y el de al lado lo que hay
+ * cargado no compara nada: la diferencia entre dos barras seria la diferencia
+ * entre dos formas de contar.
+ *
+ * Pero cuando para ese mes hay anotado un numero del banco y no coincide, el
+ * mes se lo lleva puesto en `banco`, para poder decirlo. Que no coincida es
+ * un dato —consumos duplicados, o un resumen a medio cargar—, y callarlo es
+ * lo que hace que uno mire un grafico prolijo y tome una decision con datos
+ * sucios.
+ */
+export function historialDeTarjetas(txs, tarjetas, ref = hoy(),
+                                    { meses = 6, declarados = null } = {}) {
+  const activas = (tarjetas || []).filter(t => t.tipo === 'credito' && t.activo !== false);
+  if (!activas.length) return [];
+
+  // Hasta el resumen que se paga el mes que viene: ya cerro, asi que es un
+  // numero cerrado y es el que uno quiere comparar.
+  const hasta = new Date(ref.getFullYear(), ref.getMonth() + 1, 1);
+  const serie = [];
+  for (let i = meses - 1; i >= 0; i--) {
+    const d = new Date(hasta.getFullYear(), hasta.getMonth() - i, 1);
+    const per = periodo(d);
+    const porTarjeta = activas.map(t => ({
+      id: t.id, nombre: t.nombre, color: t.color || null,
+      monto: totalTarjetaEnPeriodo(txs, t, per, 'ARS'),
+      usd: totalTarjetaEnPeriodo(txs, t, per, 'USD'),
+      // Tal cual se anoto: el resumen de un mes cerrado ya no crece, asi que
+      // sumarle lo comprado despues —que es lo que hace falta mientras el
+      // ciclo esta abierto— seria contar dos veces el mismo resumen.
+      banco: saldoDeclarado(declarados, t.id, per, 'ARS')?.monto ?? null,
+      bancoUsd: saldoDeclarado(declarados, t.id, per, 'USD')?.monto ?? null
+    }));
+    serie.push({ periodo: per, porTarjeta,
+                 total: round2(porTarjeta.reduce((s, x) => s + x.monto, 0)),
+                 usd: round2(porTarjeta.reduce((s, x) => s + x.usd, 0)) });
+  }
+  const primero = serie.findIndex(m => m.total > 0 || m.usd > 0);
+  return primero < 0 ? [] : serie.slice(primero);
+}
+
+/**
+ * Si viene bajando y cuanto por mes.
+ *
+ * Sobre una ventana corta —los ultimos cuatro resumenes— y no sobre toda la
+ * historia. Los primeros meses de cualquier app son meses a medio cargar, y
+ * metidos en el promedio dicen que el gasto se multiplico por dos cuando lo
+ * que se multiplico fueron los datos.
+ *
+ * El cambio por mes es la pendiente entre el primero y el ultimo de la
+ * ventana, repartida: es la respuesta a "cuanto por mes", no el promedio de
+ * los saltos, que con un mes raro en el medio da cualquier cosa.
+ */
+export function tendenciaDeTarjetas(serie, { ventana = 4 } = {}) {
+  const v = (serie || []).slice(-ventana);
+  if (v.length < 2) return null;
+  const ultimo = v[v.length - 1];
+  const previos = v.slice(0, -1);
+  const promedio = round2(previos.reduce((s, m) => s + m.total, 0) / previos.length);
+  const saltos = v.length - 1;
+  return {
+    desde: v[0].periodo, hasta: ultimo.periodo, meses: v.length,
+    ultimo: ultimo.total,
+    promedio,
+    // Contra el promedio de los anteriores de la ventana.
+    pct: promedio ? round2(((ultimo.total / promedio) - 1) * 100) : null,
+    // Y contra el anterior solo, que es la otra lectura natural.
+    pctMes: previos.length && previos[previos.length - 1].total
+      ? round2(((ultimo.total / previos[previos.length - 1].total) - 1) * 100) : null,
+    porMes: round2((ultimo.total - v[0].total) / saltos),
+    baja: ultimo.total < v[0].total
+  };
+}
+
 export function pendienteDeResumen(txs, tarjeta, cerrado, declarados, moneda = 'ARS') {
   if (!cerrado) return 0;
   const b = brechaDeTarjeta(txs, tarjeta, periodo(cerrado.vence), declarados, moneda);

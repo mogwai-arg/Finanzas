@@ -12,7 +12,7 @@ import { irA } from '../ruteo.js';
 import { formCuenta, formPagoTarjeta } from './formularios.js';
 import { formImportarResumen } from './importar.js';
 import { formMovimiento } from './form-movimiento.js';
-import { barrasHorizontales } from '../graficos.js';
+import { barrasHorizontales, barrasDeMeses } from '../graficos.js';
 
 const isoDe = d => fechaISO(d);
 
@@ -48,6 +48,7 @@ export function seccionTarjetas(hoy) {
   return frag(
     h('section', h('div.ghead', 'Tarjetas'), pila(tarjetas, hoy)),
     comparativa(tarjetas, hoy, 'Gasto con las tarjetas'),
+    historialTarjetas(tarjetas, hoy),
     deudaTotal(tarjetas, hoy));
 }
 
@@ -875,6 +876,92 @@ function loQueDiceElBanco(t, hoy) {
 }
 
 const mayuscula = t => String(t).charAt(0).toUpperCase() + String(t).slice(1);
+
+/**
+ * Como vienen los resumenes, mes a mes.
+ *
+ * `comparativa` contesta "¿voy gastando mas que el mes pasado a esta altura?",
+ * que es la pregunta del dia 12. Esta contesta la otra, la de fin de mes:
+ * "¿vengo bajando?", y esa no se puede contestar con dos numeros. Hacen falta
+ * varios meses y hace falta verlos.
+ *
+ * El desglose por tarjeta no es un adorno: el total puede estar bajando
+ * mientras una tarjeta sola sube, y mirando solo el total eso no se ve.
+ */
+/** Lo que dijo el banco de ese resumen, cuando no es lo que hay cargado. */
+function difConElBanco(x) {
+  const partes = [];
+  if (x.banco != null && Math.abs(x.banco - x.monto) >= 1)
+    partes.push(plata(Math.round(x.banco)));
+  if (x.bancoUsd != null && Math.abs(x.bancoUsd - x.usd) >= 0.05)
+    partes.push(plata(x.bancoUsd, 'USD'));
+  return partes.length
+    ? h('div.small.mut', { style: { fontSize: '12px', marginTop: '1px' } },
+        'el banco dijo ' + partes.join(' y '))
+    : null;
+}
+
+export function historialTarjetas(tarjetas, hoy) {
+  const serie = F.historialDeTarjetas(state.transactions, tarjetas, hoy,
+    { declarados: state.settings?.saldos_tarjeta });
+  if (serie.length < 2) return null;
+  const t = F.tendenciaDeTarjetas(serie);
+
+  const detalle = h('div', { style: { marginTop: '14px' } });
+
+  const pintarDetalle = m => {
+    const filas = m.porTarjeta.filter(x => x.monto > 0 || x.usd > 0)
+      .sort((a, b) => b.monto - a.monto);
+    detalle.replaceChildren(
+      h('div.small.mut', { style: { marginBottom: '7px' } },
+        `${periodoLargo(m.periodo)} · ${plata(Math.round(m.total))}`,
+        m.usd > 0 ? ` y ${plata(m.usd, 'USD')}` : ''),
+      ...filas.map(x => h('div', { style: { padding: '3px 0' } },
+        h('div', {
+          style: { display: 'flex', justifyContent: 'space-between', gap: '10px',
+                   fontSize: '13.5px' } },
+          h('span.mut', x.nombre),
+          h('b', plata(Math.round(x.monto)) + (x.usd > 0 ? ` · ${plata(x.usd, 'USD')}` : ''))),
+        // Las barras miden lo cargado. Si el banco dijo otra cosa, eso es un
+        // dato: o sobran consumos o falta cargar el resumen. Un grafico
+        // prolijo que se calla la diferencia hace tomar decisiones con datos
+        // sucios.
+        difConElBanco(x))));
+  };
+
+  // El titular contesta la pregunta con palabras, no con un signo: un "-22 %"
+  // con guion se lee como una raya tanto como como un menos.
+  const titular = !t ? null
+    : t.pct == null ? null
+    : `${Math.abs(Math.round(t.pct))} % ${t.pct < 0 ? 'menos' : 'más'} que el promedio ` +
+      `de los ${t.meses - 1} anteriores`;
+
+  return h('section',
+    h('div.ghead', 'Cómo vienen los resúmenes',
+      h('span.mut', { style: { textTransform: 'none', letterSpacing: '0' } },
+        `${serie.length} meses`)),
+    h('div.grp.pad',
+      titular ? h('div.small', { style: { fontWeight: '600', marginBottom: '12px',
+                                          color: t.pct < 0 ? 'var(--pos)' : 'var(--amb)' } },
+        titular) : null,
+      barrasDeMeses(serie.map((m, i) => ({
+        nombre: mesCorto(m.periodo), monto: m.total,
+        ultimo: i === serie.length - 1, dato: m
+      })), { alElegir: x => pintarDetalle(x.dato) }),
+      detalle,
+      // "cuanto por mes" es la pregunta que sigue a "¿vengo bajando?", y sin
+      // numero la respuesta es una sensacion.
+      t ? h('div.small.mut', { style: { marginTop: '12px', lineHeight: '1.5',
+                                        paddingTop: '11px',
+                                        borderTop: '1px solid var(--line)' } },
+        ...(t.porMes === 0
+          ? [`Entre ${periodoLargo(t.desde)} y ${periodoLargo(t.hasta)}, igual.`]
+          : [`Entre ${periodoLargo(t.desde)} y ${periodoLargo(t.hasta)}, `,
+             `${t.baja ? 'bajando' : 'subiendo'} `,
+             h('b', { style: { color: 'var(--tx)' } },
+               plata(Math.abs(Math.round(t.porMes)))),
+             ' por mes.'])) : null));
+}
 
 export function comparativa(tarjetas, hoy, titulo) {
   const moneda = 'ARS';

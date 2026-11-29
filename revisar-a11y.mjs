@@ -21,8 +21,18 @@
 //     la envuelve. Medir la casilla sola daba diez errores que no existían.
 // =====================================================================
 import { chromium } from 'playwright';
+import fs from 'node:fs';
 const SP='/tmp/claude-0/-home-user-Finanzas/b1802126-6f08-561b-9c57-86811996c491/scratchpad';
-const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
+// El contenedor se rehace cada tanto y el Chromium cambia de numero de
+// version: una ruta clavada deja de existir y la revision no corre mas. Se
+// busca el que haya.
+const chrome = ['/opt/pw-browsers/chromium', '/opt/pw-browsers/chromium/chrome-linux/chrome']
+  .concat(fs.existsSync('/opt/pw-browsers')
+    ? fs.readdirSync('/opt/pw-browsers').filter(x => x.startsWith('chromium-'))
+        .map(x => `/opt/pw-browsers/${x}/chrome-linux/chrome`)
+    : [])
+  .find(x => fs.existsSync(x) && fs.statSync(x).isFile());
+const b = await chromium.launch(chrome ? { executablePath: chrome } : {});
 // La ficha de una tarjeta entra a la lista: hasta ahora era la unica pantalla
 // que nadie medía, y es la que tiene el texto blanco sobre un degradé.
 const rutas = ['/hoy','/gastos','/mes','/estadisticas','/donde','/fondos','/chat',
