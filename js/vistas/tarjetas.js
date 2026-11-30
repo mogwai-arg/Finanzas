@@ -888,17 +888,24 @@ const mayuscula = t => String(t).charAt(0).toUpperCase() + String(t).slice(1);
  * El desglose por tarjeta no es un adorno: el total puede estar bajando
  * mientras una tarjeta sola sube, y mirando solo el total eso no se ve.
  */
-/** Lo que dijo el banco de ese resumen, cuando no es lo que hay cargado. */
-function difConElBanco(x) {
+/**
+ * En que no coincide lo cargado con el resumen.
+ *
+ * El numero grande es el del banco, que es el que paso. Este renglon dice que
+ * hay cargado de distinto, y es la unica pista de que sobran o faltan
+ * consumos: sin el, uno mira un grafico correcto y no se entera de que la
+ * app tiene doscientos mil pesos duplicados adentro.
+ */
+function difConLoCargado(x) {
+  if (!x.delBanco) return null;
   const partes = [];
-  if (x.banco != null && Math.abs(x.banco - x.monto) >= 1)
-    partes.push(plata(Math.round(x.banco)));
-  if (x.bancoUsd != null && Math.abs(x.bancoUsd - x.usd) >= 0.05)
-    partes.push(plata(x.bancoUsd, 'USD'));
-  return partes.length
-    ? h('div.small.mut', { style: { fontSize: '12px', marginTop: '1px' } },
-        'el banco dijo ' + partes.join(' y '))
-    : null;
+  if (Math.abs(x.cargado - x.monto) >= 1) partes.push(plata(Math.round(x.cargado)));
+  if (Math.abs(x.cargadoUsd - x.usd) >= 0.05) partes.push(plata(x.cargadoUsd, 'USD'));
+  if (!partes.length) return null;
+  const dif = Math.round(x.cargado - x.monto);
+  return h('div.small.mut', { style: { fontSize: '12px', marginTop: '1px' } },
+    `tenés cargado ${partes.join(' y ')}`,
+    dif ? ` · ${plata(Math.abs(dif))} ${dif > 0 ? 'de más' : 'de menos'}` : '');
 }
 
 export function historialTarjetas(tarjetas, hoy) {
@@ -922,11 +929,7 @@ export function historialTarjetas(tarjetas, hoy) {
                    fontSize: '13.5px' } },
           h('span.mut', x.nombre),
           h('b', plata(Math.round(x.monto)) + (x.usd > 0 ? ` · ${plata(x.usd, 'USD')}` : ''))),
-        // Las barras miden lo cargado. Si el banco dijo otra cosa, eso es un
-        // dato: o sobran consumos o falta cargar el resumen. Un grafico
-        // prolijo que se calla la diferencia hace tomar decisiones con datos
-        // sucios.
-        difConElBanco(x))));
+        difConLoCargado(x))));
   };
 
   // El titular contesta la pregunta con palabras, no con un signo: un "-22 %"

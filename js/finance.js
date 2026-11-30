@@ -373,16 +373,20 @@ export function saldoDeclarado(declarados, tarjetaId, per, moneda = 'ARS') {
  * baratos, son meses sin cargar, y puestos en un grafico se leen como una
  * caida que nunca existio.
  *
- * Las barras miden SIEMPRE lo cargado, los seis meses con la misma vara. Un
- * grafico donde un mes vale lo que dijo el banco y el de al lado lo que hay
- * cargado no compara nada: la diferencia entre dos barras seria la diferencia
- * entre dos formas de contar.
+ * Un mes vale lo que dijo el banco, y solo si no hay numero del banco vale lo
+ * cargado. El resumen es un hecho: lo emitio el banco, se pago ese importe y
+ * no cambia mas. Lo cargado es una reconstruccion, y puede tener de mas —un
+ * consumo duplicado— o de menos —un resumen a medio importar—. Preferir la
+ * reconstruccion por prolijidad estadistica seria dibujar un grafico de algo
+ * que no paso.
  *
- * Pero cuando para ese mes hay anotado un numero del banco y no coincide, el
- * mes se lo lleva puesto en `banco`, para poder decirlo. Que no coincida es
- * un dato —consumos duplicados, o un resumen a medio cargar—, y callarlo es
- * lo que hace que uno mire un grafico prolijo y tome una decision con datos
- * sucios.
+ * Tal cual se anoto, sin sumarle lo comprado despues: un resumen cerrado ya
+ * no crece, y sumarselo contaria dos veces el mismo resumen. Eso hace falta
+ * mientras el ciclo esta abierto, y aca todos los meses ya cerraron.
+ *
+ * Lo cargado viaja igual, en `cargado`, para poder decir en que no coinciden.
+ * La diferencia es el dato que lleva a los consumos duplicados, y callarla es
+ * lo que hace que uno mire un grafico prolijo y no sepa que hay para limpiar.
  */
 export function historialDeTarjetas(txs, tarjetas, ref = hoy(),
                                     { meses = 6, declarados = null } = {}) {
@@ -396,16 +400,15 @@ export function historialDeTarjetas(txs, tarjetas, ref = hoy(),
   for (let i = meses - 1; i >= 0; i--) {
     const d = new Date(hasta.getFullYear(), hasta.getMonth() - i, 1);
     const per = periodo(d);
-    const porTarjeta = activas.map(t => ({
-      id: t.id, nombre: t.nombre, color: t.color || null,
-      monto: totalTarjetaEnPeriodo(txs, t, per, 'ARS'),
-      usd: totalTarjetaEnPeriodo(txs, t, per, 'USD'),
-      // Tal cual se anoto: el resumen de un mes cerrado ya no crece, asi que
-      // sumarle lo comprado despues —que es lo que hace falta mientras el
-      // ciclo esta abierto— seria contar dos veces el mismo resumen.
-      banco: saldoDeclarado(declarados, t.id, per, 'ARS')?.monto ?? null,
-      bancoUsd: saldoDeclarado(declarados, t.id, per, 'USD')?.monto ?? null
-    }));
+    const porTarjeta = activas.map(t => {
+      const cargado = totalTarjetaEnPeriodo(txs, t, per, 'ARS');
+      const cargadoUsd = totalTarjetaEnPeriodo(txs, t, per, 'USD');
+      const banco = saldoDeclarado(declarados, t.id, per, 'ARS')?.monto ?? null;
+      const bancoUsd = saldoDeclarado(declarados, t.id, per, 'USD')?.monto ?? null;
+      return { id: t.id, nombre: t.nombre, color: t.color || null,
+               monto: banco ?? cargado, usd: bancoUsd ?? cargadoUsd,
+               cargado, cargadoUsd, delBanco: banco != null || bancoUsd != null };
+    });
     serie.push({ periodo: per, porTarjeta,
                  total: round2(porTarjeta.reduce((s, x) => s + x.monto, 0)),
                  usd: round2(porTarjeta.reduce((s, x) => s + x.usd, 0)) });

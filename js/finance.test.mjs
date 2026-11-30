@@ -2405,29 +2405,38 @@ t('una tarjeta dada de baja no inventa una columna vacia', () => {
   assert.equal(con[0].porTarjeta.length, 1);
 });
 
-t('las barras miden lo cargado, los seis meses con la misma vara', () => {
-  // Si un mes valiera lo que dijo el banco y el de al lado lo cargado, la
-  // diferencia entre dos barras seria la diferencia entre dos formas de
-  // contar y el grafico no compararia nada.
+t('un mes vale lo que dijo el banco', () => {
+  // El resumen es un hecho: lo emitio el banco y se pago ese importe. Lo
+  // cargado es una reconstruccion, y puede tener consumos de mas.
   const dec = { tjh: { '2026-12': { ARS: { monto: 900, cuando: '2026-11-25' } } } };
   const con = F.historialDeTarjetas(SERIE_TXS, [TJH], HOY_H, { declarados: dec });
-  const dic = con[con.length - 1];
-  assert.equal(dic.total, 1000);
-  assert.equal(dic.porTarjeta[0].monto, 1000);
+  const dic = con.at(-1);
+  assert.equal(dic.total, 900);
+  assert.equal(dic.porTarjeta[0].monto, 900);
 });
 
-t('pero el numero del banco viaja al lado para poder decirlo', () => {
-  // Que no coincida es un dato: o sobran consumos o falta cargar el resumen.
-  const dec = { tjh: { '2026-12': { ARS: { monto: 900, cuando: '2026-11-25' } } } };
-  const con = F.historialDeTarjetas(SERIE_TXS, [TJH], HOY_H, { declarados: dec });
-  assert.equal(con[con.length - 1].porTarjeta[0].banco, 900);
-  // Tal cual se anoto: un resumen cerrado ya no crece, asi que no se le suma
-  // lo comprado despues. Sumarlo contaria dos veces el mismo resumen.
+t('tal cual se anoto, sin sumarle lo comprado despues', () => {
+  // Un resumen cerrado ya no crece. Sumarle lo de despues —que es lo que
+  // hace falta mientras el ciclo esta abierto— lo contaria dos veces.
   const tarde = { tjh: { '2026-12': { ARS: { monto: 900, cuando: '2026-10-01' } } } };
   assert.equal(F.historialDeTarjetas(SERIE_TXS, [TJH], HOY_H, { declarados: tarde })
-    .at(-1).porTarjeta[0].banco, 900);
-  // Sin nada anotado no hay con que discutir.
-  assert.equal(HIST.at(-1).porTarjeta[0].banco, null);
+    .at(-1).total, 900);
+});
+
+t('y lo cargado viaja al lado, para poder decir en que no coinciden', () => {
+  // Es la unica pista de que sobran consumos: la diferencia entre los dos.
+  const dec = { tjh: { '2026-12': { ARS: { monto: 900, cuando: '2026-11-25' } } } };
+  const x = F.historialDeTarjetas(SERIE_TXS, [TJH], HOY_H, { declarados: dec })
+    .at(-1).porTarjeta[0];
+  assert.equal(x.cargado, 1000);
+  assert.equal(x.delBanco, true);
+});
+
+t('sin numero del banco vale lo cargado, y se nota que es asi', () => {
+  const x = HIST.at(-1).porTarjeta[0];
+  assert.equal(x.monto, 1000);
+  assert.equal(x.cargado, 1000);
+  assert.equal(x.delBanco, false);
 });
 
 console.log('\nSi viene bajando y cuanto por mes');
