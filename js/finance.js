@@ -967,6 +967,30 @@ export function tipoDeCambio(tx) {
   return { de: tx.moneda, a: tx.moneda_destino, valor: round2(a / b) };
 }
 
+/**
+ * Un gasto fijo que este mes no va.
+ *
+ * El colegio no se paga en enero y febrero, y en marzo vuelve. Las dos
+ * salidas que habia eran malas: darlo de baja y volver a crearlo pierde todo
+ * el historial —y con el, la comparacion de aumentos—, y marcarlo pagado en
+ * cero deja un saldo en contra por el valor entero, que es inventar una
+ * deuda.
+ *
+ * La pausa es un rango de periodos: desde el mes en que se pausa, hasta el
+ * mes en que vuelve, sin incluirlo. Un rango y no un "pausado si/no" porque
+ * el pasado no se toca: en noviembre el colegio se pago, y una pausa puesta
+ * en diciembre no puede hacer que noviembre parezca un mes en que no iba.
+ *
+ * Sin `pausa_hasta` la pausa no termina sola. Es el caso de "no se cuando
+ * vuelvo a pagarlo", que es distinto de darlo de baja: sigue estando, sigue
+ * teniendo su historia, y vuelve con un toque.
+ */
+export function enPausa(r, per) {
+  if (!r || !r.pausa_desde) return false;
+  if (per < r.pausa_desde) return false;
+  return !r.pausa_hasta || per < r.pausa_hasta;
+}
+
 /** Recurrentes del periodo con estado de pago. */
 export function recurrentesDelMes(recurrings, pagos, per, ref = hoy()) {
   const pagosIdx = {};
@@ -980,18 +1004,22 @@ export function recurrentesDelMes(recurrings, pagos, per, ref = hoy()) {
     // El saldo que queda para el mes que viene, ya contando este pago.
     const pagadoMonto = pago && pago.monto != null ? Number(pago.monto) : valor;
     const saldoDespues = pagado ? round2(saldo + pagadoMonto - valor) : saldo;
+    // Un mes pausado no vence ni pide nada: no es una deuda, es un mes en
+    // que ese gasto no existe.
+    const pausado = !pagado && enPausa(r, per);
     return {
-      ...r, pago, pagado, vence, valor, saldo, sugerido, saldoDespues,
+      ...r, pago, pagado, pausado, vence, valor, saldo, sugerido, saldoDespues,
       // Lo que figura en el mes: si ya se pago, lo que se pago de verdad; si
       // no, lo que conviene pagar teniendo en cuenta lo que sobro de antes.
       monto: pago && pago.monto != null ? Number(pago.monto) : sugerido,
-      vencido: !pagado && vence < ref,
+      vencido: !pagado && !pausado && vence < ref,
       diasRestantes: dias(ref, vence)
     };
   // Los pendientes primero, y entre ellos el que vence antes. Un pagado ya no
   // pide nada: ordenar todo junto por fecha deja lo que hay que hacer
   // desperdigado entre lo que ya esta hecho.
-  }).sort((a, b) => (a.pagado - b.pagado) || (a.vence - b.vence));
+  }).sort((a, b) => ((a.pagado || a.pausado) - (b.pagado || b.pausado)) ||
+                    (a.vence - b.vence));
 }
 
 /**
@@ -1018,7 +1046,7 @@ export function recurrentesQueVienen(recurrings, pagos, ref = hoy(), dias = 10) 
   const sig = new Date(desde.getFullYear(), desde.getMonth() + 1, 1);
   const per = `${sig.getFullYear()}-${String(sig.getMonth() + 1).padStart(2, '0')}`;
   return recurrentesDelMes(recurrings, pagos, per, desde)
-    .filter(r => !r.pagado && r.diasRestantes <= dias)
+    .filter(r => !r.pagado && !r.pausado && r.diasRestantes <= dias)
     .map(r => ({ periodo: per, r }));
 }
 
@@ -1220,6 +1248,7 @@ export function debitosPrevistos(recurrings, txs, tarjeta, ciclo, ref = hoy()) {
   const items = [];
   for (const r of recurrings || []) {
     if (r.activo === false || r.account_id !== tarjeta.id) continue;
+    if (enPausa(r, periodo(hasta))) continue;
     // Solo los que caen solos. El que uno paga a mano puede terminar saliendo
     // por transferencia, y darlo por descontado en el resumen es inventar.
     if (!r.debito_automatico) continue;
@@ -1909,7 +1938,7 @@ export function proyeccionMeses(datos, { meses = 6, entra = null, extra = null }
 
     // Los gastos fijos se repiten: es plata que ya tiene dueno todos los meses.
     const fijos = round2((recurrings || [])
-      .filter(r => r.activo !== false && (r.moneda || 'ARS') === 'ARS')
+      .filter(r => r.activo !== false && (r.moneda || 'ARS') === 'ARS' && !enPausa(r, per))
       .reduce((s, r) => s + (Number(r.monto_estimado) || 0), 0));
 
     // Lo que sumaria una compra que todavia no hiciste.

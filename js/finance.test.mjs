@@ -2474,4 +2474,74 @@ t('si los anteriores dan cero no se divide por cero', () => {
   assert.equal(tend.baja, false);
 });
 
+console.log('\nUn gasto fijo que algunos meses no va');
+
+const COLE = { id: 'cole', activo: true, nombre: 'Colegio', monto_estimado: 500000,
+               moneda: 'ARS', dia_vencimiento: 10,
+               pausa_desde: '2026-12', pausa_hasta: '2027-03' };
+
+t('los meses del rango no van, y en el de vuelta vuelve', () => {
+  assert.equal(F.enPausa(COLE, '2026-11'), false);  // antes de pausar
+  assert.equal(F.enPausa(COLE, '2026-12'), true);
+  assert.equal(F.enPausa(COLE, '2027-01'), true);
+  assert.equal(F.enPausa(COLE, '2027-02'), true);
+  assert.equal(F.enPausa(COLE, '2027-03'), false); // vuelve
+});
+
+t('el pasado no se toca', () => {
+  // Una pausa puesta en diciembre no puede hacer que noviembre parezca un
+  // mes en que el colegio no iba: en noviembre se pago.
+  assert.equal(F.enPausa(COLE, '2026-09'), false);
+});
+
+t('sin fecha de vuelta la pausa no termina sola', () => {
+  const sin = { ...COLE, pausa_hasta: null };
+  assert.equal(F.enPausa(sin, '2027-03'), true);
+  assert.equal(F.enPausa(sin, '2029-01'), true);
+});
+
+t('un gasto que nunca se pauso no esta en pausa nunca', () => {
+  assert.equal(F.enPausa({ ...COLE, pausa_desde: null }, '2027-01'), false);
+  assert.equal(F.enPausa(null, '2027-01'), false);
+});
+
+t('el mes pausado no vence ni cuenta como deuda', () => {
+  const [r] = F.recurrentesDelMes([COLE], [], '2027-01', d('2027-01-20'));
+  assert.equal(r.pausado, true);
+  // Vencio el 10 y estamos a 20: sin la pausa estaria en rojo pidiendo plata.
+  assert.equal(r.vencido, false);
+});
+
+t('y el mes en que vuelve pide lo de siempre', () => {
+  const [r] = F.recurrentesDelMes([COLE], [], '2027-03', d('2027-03-20'));
+  assert.equal(r.pausado, false);
+  assert.equal(r.vencido, true);
+  assert.equal(r.monto, 500000);
+});
+
+t('pausar no deja saldo en contra, que es lo que pasaba pagando cero', () => {
+  // Marcarlo pagado en cero dejaba 500.000 en contra: una deuda inventada.
+  const enCero = [{ recurring_id: 'cole', periodo: '2027-01', monto: 0, pagado_at: 'x' }];
+  assert.equal(F.aPagarRecurrente(COLE, enCero, '2027-02').saldo, -500000);
+  // Pausado no se anota ningun pago, asi que no hay nada que arrastrar.
+  assert.equal(F.aPagarRecurrente(COLE, [], '2027-02').saldo, 0);
+  assert.equal(F.aPagarRecurrente(COLE, [], '2027-03').sugerido, 500000);
+});
+
+t('no aparece en "los que se vienen" mientras esta en pausa', () => {
+  // El 29 de diciembre, el colegio del 10 de enero esta a doce dias y no
+  // tendria que asomar; en febrero, a dias de volver en marzo, tampoco.
+  assert.equal(F.recurrentesQueVienen([COLE], [], d('2026-12-31')).length, 0);
+  assert.equal(F.recurrentesQueVienen([COLE], [], d('2027-02-28')).length, 1);
+});
+
+t('y no se cuenta como comprometido en los meses pausados', () => {
+  const proy = F.proyeccionMeses({ cuentas: [], txs: [], recurrings: [COLE] },
+                                 { meses: 5, entra: 3000000 }, d('2026-11-30'));
+  const de = per => proy.find(x => x.periodo === per);
+  assert.equal(de('2026-12').fijos, 0);
+  assert.equal(de('2027-01').fijos, 0);
+  assert.equal(de('2027-03').fijos, 500000);
+});
+
 console.log(`\n${ok} pruebas OK`);

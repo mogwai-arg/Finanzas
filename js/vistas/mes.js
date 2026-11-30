@@ -9,7 +9,7 @@
 import { h, frag, icono, iconoDe, hoja, aviso, select, deslizable, confirmar } from '../ui.js';
 import { state, guardar, borrar } from '../db.js';
 import * as F from '../finance.js';
-import { plata, cuandoVence, fechaISO, hoyISO, etiquetaCuenta,
+import { plata, cuandoVence, fechaISO, hoyISO, etiquetaCuenta, periodoLargo,
          aNumero as num } from '../formato.js';
 import { irA } from '../ruteo.js';
 import { formRecurrente } from './formularios.js';
@@ -27,7 +27,7 @@ export function vistaMes(root) {
   // donde no está lo que se acaba de ver.
   const vienen = F.recurrentesQueVienen(state.recurrings, state.recurring_payments, hoy)
     .filter(({ r }) => !F.debitoEnTarjeta(r, state.accounts));
-  const faltan = rec.filter(r => !r.pagado);
+  const faltan = rec.filter(r => !r.pagado && !r.pausado);
   // Los que se debitan en la tarjeta no se pagan aparte: salen con el resumen,
   // que ya está contado más arriba. Sumarlos sería cobrarlos dos veces.
   const faltanEnCuenta = faltan.filter(r => !F.debitoEnTarjeta(r, state.accounts));
@@ -118,24 +118,31 @@ function filaRecurrente(r, periodo, hoy) {
   const iso = fechaISO(r.vence);
   const auto = F.debitoEnTarjeta(r, state.accounts)
     ? state.accounts.find(a => a.id === r.account_id) : null;
+  const apagado = r.pagado || r.pausado;
   return h('button.li', {
-    class: `li ${r.pagado || auto ? '' : vencido ? 'sev sev-neg' : r.diasRestantes <= 3 ? 'sev sev-amb' : ''}`,
+    class: `li ${apagado || auto ? '' : vencido ? 'sev sev-neg' : r.diasRestantes <= 3 ? 'sev sev-amb' : ''}`,
     onclick: () => togglePago(r, periodo),
     oncontextmenu: e => { e.preventDefault(); formRecurrente(state.recurrings.find(x => x.id === r.id)); }
   },
     h('div', { class: 'av' + (r.pagado ? ' pos' : vencido ? ' neg' : '') },
-      icono(r.pagado ? 'check' : iconoDe(r.nombre), 17)),
+      icono(r.pagado ? 'check' : r.pausado ? 'reloj' : iconoDe(r.nombre), 17)),
     h('div.m',
-      h('div.t', { style: r.pagado ? { color: 'var(--tx2)' } : {} }, r.nombre),
-      h('div.s', auto ? `se debita solo en ${auto.nombre} · ${apoyo(r, iso, hoy)}`
-                      : apoyo(r, iso, hoy))),
-    h('div', { class: 'v' + (r.pagado ? ' mut' : '') }, plata(r.monto, r.moneda),
-      // Lo que vale, cuando lo que se paga no es lo que vale.
-      !r.pagado && r.saldo ? h('small', `vale ${plata(r.valor, r.moneda)}`) : null));
+      h('div.t', { style: apagado ? { color: 'var(--tx2)' } : {} }, r.nombre),
+      h('div.s', auto && !r.pausado ? `se debita solo en ${auto.nombre} · ${apoyo(r, iso, hoy)}`
+                                    : apoyo(r, iso, hoy))),
+    // Un mes en pausa no tiene importe: poner el estimado en gris igual lo
+    // deja sumando a ojo en una lista donde todo lo demas si se paga.
+    r.pausado ? null
+      : h('div', { class: 'v' + (r.pagado ? ' mut' : '') }, plata(r.monto, r.moneda),
+          // Lo que vale, cuando lo que se paga no es lo que vale.
+          !r.pagado && r.saldo ? h('small', `vale ${plata(r.valor, r.moneda)}`) : null));
 }
 
 /** El renglon chico: cuando vence, y como viene el saldo arrastrado. */
 function apoyo(r, iso, hoy) {
+  if (r.pausado) return r.pausa_hasta
+    ? `en pausa · vuelve en ${periodoLargo(r.pausa_hasta)}`
+    : 'en pausa';
   const s = r.pagado ? r.saldoDespues : r.saldo;
   const arrastre = !s ? null
     : s > 0 ? `${plata(s, r.moneda)} a favor`
@@ -146,6 +153,7 @@ function apoyo(r, iso, hoy) {
 }
 
 async function togglePago(r, periodo) {
+  if (r.pausado) { formPausa(r, periodo); return; }
   if (r.pagado) {
     // El pago habia creado un gasto: si se desmarca, ese gasto tambien se va.
     // Dejarlo seria un alquiler pagado que sigue descontando de la cuenta.
@@ -230,6 +238,16 @@ export function formPago(r, periodo) {
   } }, 'El monto de esto cambia todos los meses');
   marcar.hidden = !!r.variable;
 
+  // La otra respuesta posible a "¿cuánto pagaste?" es "este mes no lo pago",
+  // y es acá donde uno se da cuenta: entró a tildarlo y se acordó de que el
+  // colegio no va en enero. Mandarlo a la ficha del gasto a buscar una
+  // opción termina en lo de siempre —marcarlo pagado en cero—, que deja una
+  // deuda del valor entero.
+  const pausar = h('button.btn.sec', { style: { marginTop: '10px' }, onclick: () => {
+    cerrar();
+    formPausa(r, periodo);
+  } }, 'Este mes no lo pago');
+
   campo.addEventListener('input', recalcular);
   recalcular();
 
@@ -268,7 +286,64 @@ export function formPago(r, periodo) {
       cerrar();
       aviso(queda ? `${r.nombre} pagado · ${plata(Math.abs(queda), r.moneda)} ${queda > 0 ? 'a favor' : 'en contra'}`
                   : `${r.nombre} pagado`);
-    } }, 'Marcar pagado')));
+    } }, 'Marcar pagado'),
+    pausar));
+}
+
+/**
+ * Pausar un gasto fijo, y hasta cuando.
+ *
+ * Se elige el mes en que VUELVE y no cuantos meses dura: "vuelve en marzo"
+ * es como uno lo sabe, y "tres meses" hay que contarlo con los dedos y se
+ * cuenta mal. Y se puede no elegir ninguno, que es el caso honesto de "no
+ * se cuando lo retomo": mejor eso que inventar una fecha de vuelta que
+ * despues aparece sola pidiendo plata.
+ */
+export function formPausa(r, periodo) {
+  const base = () => state.recurrings.find(x => x.id === r.id);
+
+  if (r.pausado) {
+    const cerrar = hoja(`${r.nombre} está en pausa`, h('div',
+      h('div.small.mut', { style: { lineHeight: '1.5' } },
+        r.pausa_hasta
+          ? `No se paga desde ${periodoLargo(r.pausa_desde)} y vuelve solo en ` +
+            `${periodoLargo(r.pausa_hasta)}.`
+          : `No se paga desde ${periodoLargo(r.pausa_desde)}. No tiene fecha de vuelta.`),
+      h('button.btn', { style: { marginTop: '16px' }, onclick: async () => {
+        const b = base();
+        if (b) await guardar('recurrings', { ...b, pausa_desde: null, pausa_hasta: null });
+        cerrar();
+        aviso(`${r.nombre} vuelve a estar activo`);
+      } }, 'Reanudarlo ahora')));
+    return;
+  }
+
+  // Los doce meses que vienen, empezando por el siguiente al que se pausa:
+  // volver el mismo mes en que no se paga no quiere decir nada.
+  const opciones = [];
+  let [y, m] = periodo.split('-').map(Number);
+  for (let i = 0; i < 12; i++) {
+    m++; if (m > 12) { m = 1; y++; }
+    const per = `${y}-${String(m).padStart(2, '0')}`;
+    opciones.push({ value: per, label: periodoLargo(per) });
+  }
+  const cVuelve = select([...opciones, { value: '', label: 'No sé cuándo' }],
+                         { value: opciones[0].value });
+
+  const cerrar = hoja(`${r.nombre} no se paga en ${periodoLargo(periodo)}`, h('div',
+    h('div.f', h('label', 'Vuelve en'), cVuelve),
+    h('div.small.mut', { style: { marginTop: '6px', lineHeight: '1.45' } },
+      'Los meses del medio no se piden ni se cuentan como deuda, y el historial ',
+      'de lo que pagaste queda igual. Vuelve solo, sin que tengas que acordarte.'),
+    h('button.btn', { style: { marginTop: '16px' }, onclick: async () => {
+      const b = base();
+      if (b) await guardar('recurrings',
+        { ...b, pausa_desde: periodo, pausa_hasta: cVuelve.value || null });
+      cerrar();
+      aviso(cVuelve.value
+        ? `${r.nombre} vuelve en ${periodoLargo(cVuelve.value)}`
+        : `${r.nombre} queda en pausa`);
+    } }, 'Pausarlo')));
 }
 
 /**
@@ -339,7 +414,11 @@ function cuentaPorDefecto(cuentas, moneda = 'ARS') {
  * porque sumarlos a los pesos daría un número que no existe.
  */
 function totalFijos(rec) {
-  const suma = (m, filtro) => rec.filter(r => (r.moneda || 'ARS') === m).filter(filtro)
+  // Un gasto en pausa no cuesta nada este mes. Dejarlo adentro daba un "por
+  // mes" que no coincidia ni con el renglon de arriba —que ya no lo cuenta—
+  // ni con la lista, donde la fila aparece sin importe.
+  const activos = rec.filter(r => !r.pausado);
+  const suma = (m, filtro) => activos.filter(r => (r.moneda || 'ARS') === m).filter(filtro)
     .reduce((s, r) => s + Number(r.monto || 0), 0);
   const filas = ['ARS', 'USD'].map(m => {
     const total = suma(m, () => true);

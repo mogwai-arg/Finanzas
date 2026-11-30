@@ -32,7 +32,11 @@ export const MIGRACION = {
   notificaciones: { datos: '009_avisos_con_datos.sql' },
   promos: { recordar: '010_promos_recordar.sql' },
   push_subscriptions: { updated_at: '011_avisos_al_telefono.sql' },
-  recurrings: { debito_automatico: '014_debito_automatico.sql' },
+  recurrings: {
+    debito_automatico: '014_debito_automatico.sql',
+    pausa_desde: '024_pausa_gasto_fijo.sql',
+    pausa_hasta: '024_pausa_gasto_fijo.sql'
+  },
   settings: {
     avisos: '011_avisos_al_telefono.sql',
     bishu: '015_bishu_memoria.sql',
