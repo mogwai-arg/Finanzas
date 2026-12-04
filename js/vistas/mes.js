@@ -191,9 +191,12 @@ export function formPago(r, periodo) {
                           ...cuentas.map(a => ({ value: a.id, label: etiquetaCuenta(a) }))],
                          { value: r.account_id || cuentaPorDefecto(cuentas, r.moneda) });
   const nuevoSaldo = h('div.small.mut', { style: { marginTop: '-10px', lineHeight: '1.45' } });
+  const falta = h('div.small', { role: 'alert',
+                                 style: { color: 'var(--neg)', marginTop: '6px' } });
 
   const recalcular = () => {
     const pagado = num(campo.value);
+    if (pagado) falta.textContent = '';
 
     // Un gasto variable no deja saldo. La luz de este mes no es "de mas" ni
     // "de menos" contra la del mes pasado: es lo que salio. Con aumentos
@@ -253,6 +256,7 @@ export function formPago(r, periodo) {
 
   const cerrar = hoja(`¿Cuánto pagaste de ${r.nombre}?`, h('div',
     h('div.f', h('label', 'Monto'), campo),
+    falta,
     nuevoSaldo,
     marcar,
     h('div.f', { style: { marginTop: '16px' } }, h('label', 'Cuándo'), cFecha),
@@ -262,7 +266,18 @@ export function formPago(r, periodo) {
         'Si pagaste con tarjeta de crédito, entra en el resumen y sale cuando lo pagues.')),
     h('button.btn', { style: { marginTop: '16px' }, onclick: async () => {
       const monto = num(campo.value);
-      if (!monto) { campo.focus(); aviso('Falta el monto'); return; }
+      // Sin monto no se puede anotar nada, pero decirlo SOLO en un aviso que
+      // pasa por arriba y se va deja un boton que, visto desde el dedo, no
+      // hace nada. Se dice tambien donde se esta mirando, y se queda dicho.
+      if (!monto) {
+        falta.textContent = r.valor
+          ? 'Falta el monto: poné cuánto pagaste.'
+          : 'Falta el monto. Este gasto no tiene un valor cargado, así que no ' +
+            'hay nada que proponerte: escribí cuánto pagaste.';
+        campo.focus();
+        aviso('Falta el monto');
+        return;
+      }
 
       let tx = r.pago?.transaction_id
         ? state.transactions.find(t => t.id === r.pago.transaction_id) : null;

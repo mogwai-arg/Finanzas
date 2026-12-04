@@ -475,8 +475,16 @@ export function deslizable(fila, { alEditar, alBorrar } = {}) {
     if (!mando) return;
     // Despues de un gesto horizontal el navegador manda igual el click de la
     // fila: sin taparlo, deslizar para editar abria la ficha dos veces.
-    caja.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); },
-                          { capture: true, once: true });
+    //
+    // Y se desarma solo. Con `once` a secas, el tapon queda puesto para
+    // siempre cuando el navegador NO manda ese click —que es lo que pasa
+    // cuando el dedo arranca de costado y despues se va a scrollear—: el
+    // proximo toque de verdad sobre esa fila se lo come el tapon y la fila
+    // no hace nada. Un click sintetico llega en el mismo suspiro; si a los
+    // 400 ms no llego, ya no viene.
+    const tapon = e => { e.preventDefault(); e.stopPropagation(); };
+    caja.addEventListener('click', tapon, { capture: true, once: true });
+    setTimeout(() => caja.removeEventListener('click', tapon, { capture: true }), 400);
     setTimeout(() => {
       if (paso > UMBRAL && alEditar) alEditar();
       else if (paso < -UMBRAL && alBorrar) alBorrar();
