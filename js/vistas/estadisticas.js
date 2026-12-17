@@ -87,7 +87,8 @@ function balance(per, moneda, hoy) {
   const enCurso = per === hoyISO().slice(0, 7);
   const { simbolo, numero } = plataPartida(dif, moneda);
   const pl = F.plataLibre(state.accounts, state.transactions, state.recurrings,
-                          state.recurring_payments, hoy, moneda, state.fondos);
+                          state.recurring_payments, hoy, moneda, state.fondos,
+                          state.settings?.saldos_tarjeta);
   const hayLibre = pl.enCuentas || pl.resumenes || pl.fijos;
 
   return h('button.grp.pad', { style: { width: '100%', textAlign: 'left', border: '0',

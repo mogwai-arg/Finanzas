@@ -143,7 +143,8 @@ function carrusel(arranca, ...paneles) {
  */
 function plataLibre(hoy) {
   const pl = F.plataLibre(state.accounts, state.transactions, state.recurrings,
-                          state.recurring_payments, hoy, 'ARS', state.fondos);
+                          state.recurring_payments, hoy, 'ARS', state.fondos,
+                          state.settings?.saldos_tarjeta);
   if (!pl.enCuentas && !pl.resumenes && !pl.fijos) return null;
 
   const rojo = pl.libre < 0;

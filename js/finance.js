@@ -450,6 +450,42 @@ export function tendenciaDeTarjetas(serie, { ventana = 4 } = {}) {
   };
 }
 
+/**
+ * Cuanto dicen los resumenes que no esta cargado.
+ *
+ * Hay pantallas que NO pueden usar el numero del banco aunque exista, y no
+ * por capricho: "Este mes" y "Gasto con las tarjetas" cuentan compras POR
+ * FECHA —el dia que se hizo cada una— y un resumen es un total de un periodo,
+ * sin fechas adentro. Repartirlo por dia seria inventar cuando se gasto.
+ *
+ * Lo que si se puede es decirlo. Un total que se sabe corto y se muestra como
+ * si estuviera completo es peor que un total con una advertencia al pie: el
+ * primero hace tomar decisiones, el segundo hace cargar el resumen.
+ *
+ * Solo los dos resumenes en juego —el que se paga y el que esta en curso—,
+ * que son los que el resto de la app mira. Una anotacion vieja de un resumen
+ * ya pagado no es algo que falte cargar hoy.
+ */
+export function faltaCargarDeResumenes(txs, tarjetas, declarados, ref = hoy(), moneda = 'ARS') {
+  let total = 0;
+  const casos = [];
+  for (const t of (tarjetas || []).filter(x => x.tipo === 'credito' && x.activo !== false)) {
+    const pers = new Set();
+    const cerrado = resumenAPagar(t, ref);
+    if (cerrado) pers.add(periodo(cerrado.vence));
+    if (tieneCiclo(t)) pers.add(periodo(proximoCiclo(t, ref).vence));
+    for (const per of pers) {
+      const b = brechaDeTarjeta(txs, t, per, declarados, moneda);
+      // Solo lo que FALTA. Si hay cargado de mas, eso es otro problema —y lo
+      // dice el historial de resumenes—, no algo que este total se pierda.
+      if (b.banco == null || b.dif <= 0) continue;
+      total += b.dif;
+      casos.push({ id: t.id, nombre: t.nombre, periodo: per, falta: round2(b.dif) });
+    }
+  }
+  return { total: round2(total), casos };
+}
+
 export function pendienteDeResumen(txs, tarjeta, cerrado, declarados, moneda = 'ARS') {
   if (!cerrado) return 0;
   const b = brechaDeTarjeta(txs, tarjeta, periodo(cerrado.vence), declarados, moneda);

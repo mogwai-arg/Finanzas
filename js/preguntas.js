@@ -97,7 +97,7 @@ export function contestar(id, estado, hoy = new Date()) {
 
   if (id === 'plataLibre') {
     const pl = F.plataLibre(accounts, transactions, recurrings, recurring_payments, hoy, 'ARS',
-                            estado?.fondos || []);
+                            estado?.fondos || [], estado?.settings?.saldos_tarjeta);
     const dias = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).getDate() - hoy.getDate();
     return {
       titulo: `Te queda ${plata(pl.libre)}.`,

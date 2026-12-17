@@ -1021,9 +1021,41 @@ export function comparativa(tarjetas, hoy, titulo) {
         r.delTotalPrevio != null
           ? `: llevás el ${Math.round(r.delTotalPrevio * 100)} % de eso.` : '.') : null,
 
+      faltaCargar(tarjetas, hoy),
+
       h('div.small.mut', { style: { marginTop: '8px', lineHeight: '1.5' } },
         'Cuenta la compra el día que la hiciste, entera aunque sea en cuotas. ',
         'Lo que vas a pagar mes a mes son las cuotas comprometidas.')));
+}
+
+/**
+ * Lo que el banco dice que falta cargar.
+ *
+ * Este total cuenta compras POR FECHA, y un resumen es un total de un periodo
+ * sin fechas adentro: no hay forma de meterlo acá sin inventar cuándo se
+ * gastó. Pero el número del banco ya está anotado y no coincide, y mostrar un
+ * total que se sabe corto como si estuviera completo es lo que hace decidir
+ * con datos sucios.
+ */
+function faltaCargar(tarjetas, hoy) {
+  // Las dos monedas en el mismo renglon. Una tarjeta argentina trae dos
+  // saldos, y avisar solo del de pesos deja la mitad del agujero sin nombrar.
+  const dec = state.settings?.saldos_tarjeta;
+  const partes = [], nombres = new Set();
+  for (const m of ['ARS', 'USD']) {
+    const f = F.faltaCargarDeResumenes(state.transactions, tarjetas, dec, hoy, m);
+    if (!f.total) continue;
+    partes.push(plata(m === 'USD' ? f.total : Math.round(f.total), m));
+    for (const c of f.casos) nombres.add(c.nombre);
+  }
+  if (!partes.length) return null;
+  return h('div.small', { style: { marginTop: '12px', lineHeight: '1.5',
+                                   color: 'var(--amb)' } },
+    'Según lo que anotaste del banco, falta cargar ',
+    h('b', partes.join(' y ')),
+    ' de ' + [...nombres].join(' y '),
+    '. Este número no lo cuenta: un resumen es un total del período y no se ',
+    'puede repartir por día sin inventar cuándo gastaste.');
 }
 
 export function deudaTotal(tarjetas, hoy) {

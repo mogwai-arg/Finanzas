@@ -2544,4 +2544,73 @@ t('y no se cuenta como comprometido en los meses pausados', () => {
   assert.equal(de('2027-03').fijos, 500000);
 });
 
+console.log('\nLo que el banco dice que falta cargar');
+
+const TJF = { id: 'v', nombre: 'Visa', tipo: 'credito', activo: true, moneda: 'ARS',
+              cierre_dia: 1, vencimiento_dia: 9,
+              ciclos: [{ cierre: '2026-10-01', vence: '2026-10-09' },
+                       { cierre: '2026-10-29', vence: '2026-11-11' }] };
+const CARGADO = [{ id: 'f1', account_id: 'v', tipo: 'gasto', moneda: 'ARS',
+                   monto: 100000, fecha: '2026-09-15', cuotas: 1 }];
+const REF_F = d('2026-10-05');
+
+t('dice cuanto falta y de que tarjeta', () => {
+  const dec = { v: { '2026-10': { ARS: { monto: 154298, cuando: '2026-10-02' } } } };
+  const f = F.faltaCargarDeResumenes(CARGADO, [TJF], dec, REF_F);
+  assert.equal(f.total, 54298);
+  assert.equal(f.casos.length, 1);
+  assert.equal(f.casos[0].nombre, 'Visa');
+  assert.equal(f.casos[0].periodo, '2026-10');
+});
+
+t('sin numero del banco no hay nada que decir', () => {
+  assert.equal(F.faltaCargarDeResumenes(CARGADO, [TJF], null, REF_F).total, 0);
+  assert.equal(F.faltaCargarDeResumenes(CARGADO, [TJF], {}, REF_F).casos.length, 0);
+});
+
+t('si coincide tampoco', () => {
+  const dec = { v: { '2026-10': { ARS: { monto: 100000, cuando: '2026-10-02' } } } };
+  assert.equal(F.faltaCargarDeResumenes(CARGADO, [TJF], dec, REF_F).total, 0);
+});
+
+t('cargado de MAS no es algo que falte cargar', () => {
+  // Es un problema, pero otro: sobran consumos. Decir "falta cargar -20.000"
+  // seria restarle a un total que ya tiene de mas.
+  const dec = { v: { '2026-10': { ARS: { monto: 80000, cuando: '2026-10-02' } } } };
+  assert.equal(F.faltaCargarDeResumenes(CARGADO, [TJF], dec, REF_F).total, 0);
+});
+
+t('los dolares se cuentan aparte', () => {
+  const dec = { v: { '2026-10': { USD: { monto: 50, cuando: '2026-10-02' } } } };
+  assert.equal(F.faltaCargarDeResumenes(CARGADO, [TJF], dec, REF_F, 'ARS').total, 0);
+  assert.equal(F.faltaCargarDeResumenes(CARGADO, [TJF], dec, REF_F, 'USD').total, 50);
+});
+
+t('una anotacion de un resumen que ya no esta en juego no cuenta', () => {
+  // Los dos resumenes en juego el 5/10 son el que vence el 9/10 y el que
+  // vence el 11/11. Lo anotado de agosto es historia.
+  const dec = { v: { '2026-08': { ARS: { monto: 999999, cuando: '2026-08-02' } } } };
+  assert.equal(F.faltaCargarDeResumenes(CARGADO, [TJF], dec, REF_F).total, 0);
+});
+
+t('una tarjeta dada de baja no aporta', () => {
+  const dec = { v: { '2026-10': { ARS: { monto: 154298, cuando: '2026-10-02' } } } };
+  assert.equal(F.faltaCargarDeResumenes(CARGADO, [{ ...TJF, activo: false }], dec, REF_F).total, 0);
+});
+
+console.log('\nLa plata libre usa el numero del banco');
+
+t('lo que se aparta para el resumen es lo que dice el banco', () => {
+  // Sin esto, la plata libre apartaba lo cargado y daba de mas justo cuando
+  // el banco pide mas: el error va para el lado de creerse con plata.
+  const cuentas = [{ id: 'c', tipo: 'banco', moneda: 'ARS', activo: true,
+                     saldo_inicial: 1000000, saldo_al: '2026-10-01' }, TJF];
+  const dec = { v: { '2026-10': { ARS: { monto: 154298, cuando: '2026-10-02' } } } };
+  const sin = F.plataLibre(cuentas, CARGADO, [], [], REF_F, 'ARS', [], {});
+  const con = F.plataLibre(cuentas, CARGADO, [], [], REF_F, 'ARS', [], dec);
+  assert.equal(sin.resumenes, 100000);
+  assert.equal(con.resumenes, 154298);
+  assert.equal(round2(sin.libre - con.libre), 54298);
+});
+
 console.log(`\n${ok} pruebas OK`);
