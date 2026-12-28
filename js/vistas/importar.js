@@ -8,6 +8,7 @@
 // =====================================================================
 import { h, icono, hoja, aviso, campo, select } from '../ui.js';
 import { state, guardar, guardarVarios } from '../db.js';
+import { sincronizarAjustes } from '../ajuste-resumen.js';
 import * as F from '../finance.js';
 import { parseResumen, parsePegado, aMovimientos } from '../resumen.js';
 import { plata, aFecha } from '../formato.js';
@@ -326,6 +327,9 @@ export function formImportarResumen(yaBajado = null) {
     }
     await guardarVarios('transactions', filas);
     const cierre = await cerrarLoAnotado(cuenta, r);
+    // Con el resumen cargado de verdad ya no hace falta el gasto que tapaba
+    // el agujero: se achica solo, o se va.
+    await sincronizarAjustes();
 
     cerrar();
     const aRevisar = nuevos.filter(m => m.cuotas > 1).length;
@@ -363,7 +367,10 @@ export function formImportarResumen(yaBajado = null) {
     const anotado = F.saldoDeclarado(todos, cuenta.id, per);
     if (!anotado) return null;
 
-    const ahora = F.totalTarjetaEnPeriodo(state.transactions, cuenta, per, moneda);
+    // Sin los ajustes que puso la app: compararlos con el numero del banco
+    // seria comparar ese numero contra si mismo.
+    const ahora = F.totalTarjetaEnPeriodo(
+      state.transactions.filter(t => !F.esAjusteDeResumen(t)), cuenta, per, moneda);
     const resto = { ...dePer };
     delete resto[per];
     await guardar('settings', { ...(state.settings || {}),

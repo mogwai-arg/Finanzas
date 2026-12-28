@@ -13,6 +13,7 @@ import { formCuenta, formPagoTarjeta } from './formularios.js';
 import { formImportarResumen } from './importar.js';
 import { formMovimiento } from './form-movimiento.js';
 import { barrasHorizontales, barrasDeMeses } from '../graficos.js';
+import { sincronizarAjustes } from '../ajuste-resumen.js';
 
 const isoDe = d => fechaISO(d);
 
@@ -746,6 +747,9 @@ function loQueDiceElBanco(t, hoy) {
     const vivos = Object.keys(dePer).sort().slice(-3);
     todos[t.id] = Object.fromEntries(vivos.map(k => [k, dePer[k]]));
     await guardar('settings', { ...(state.settings || {}), saldos_tarjeta: todos });
+    // El numero del banco ES el gasto: entra como gasto para que lo cuenten
+    // el mes, el gasto con tarjetas y las estadisticas, y no solo la tarjeta.
+    await sincronizarAjustes(hoy);
   };
 
   const abrir = () => {
@@ -1021,7 +1025,7 @@ export function comparativa(tarjetas, hoy, titulo) {
         r.delTotalPrevio != null
           ? `: llevás el ${Math.round(r.delTotalPrevio * 100)} % de eso.` : '.') : null,
 
-      faltaCargar(tarjetas, hoy),
+      deResumenSinDetallar(tarjetas, hoy),
 
       h('div.small.mut', { style: { marginTop: '8px', lineHeight: '1.5' } },
         'Cuenta la compra el día que la hiciste, entera aunque sea en cuotas. ',
@@ -1029,33 +1033,31 @@ export function comparativa(tarjetas, hoy, titulo) {
 }
 
 /**
- * Lo que el banco dice que falta cargar.
+ * Qué parte de este total no es una compra cargada sino un resumen entero.
  *
- * Este total cuenta compras POR FECHA, y un resumen es un total de un periodo
- * sin fechas adentro: no hay forma de meterlo acá sin inventar cuándo se
- * gastó. Pero el número del banco ya está anotado y no coincide, y mostrar un
- * total que se sabe corto como si estuviera completo es lo que hace decidir
- * con datos sucios.
+ * El número ya los cuenta —son gastos como cualquier otro— y justamente por
+ * eso hay que decirlo: un total hecho de once compras y uno hecho de once
+ * compras más un resumen sin abrir se leen distinto. Y es la pista de qué
+ * queda por importar.
  */
-function faltaCargar(tarjetas, hoy) {
-  // Las dos monedas en el mismo renglon. Una tarjeta argentina trae dos
-  // saldos, y avisar solo del de pesos deja la mitad del agujero sin nombrar.
-  const dec = state.settings?.saldos_tarjeta;
-  const partes = [], nombres = new Set();
-  for (const m of ['ARS', 'USD']) {
-    const f = F.faltaCargarDeResumenes(state.transactions, tarjetas, dec, hoy, m);
-    if (!f.total) continue;
-    partes.push(plata(m === 'USD' ? f.total : Math.round(f.total), m));
-    for (const c of f.casos) nombres.add(c.nombre);
+function deResumenSinDetallar(tarjetas, hoy) {
+  const ids = new Set(tarjetas.map(t => t.id));
+  const per = F.periodo(hoy);
+  const porMoneda = {};
+  for (const tx of state.transactions || []) {
+    if (!F.esAjusteDeResumen(tx) || !ids.has(tx.account_id)) continue;
+    if (String(tx.fecha).slice(0, 7) !== per) continue;
+    const m = tx.moneda || 'ARS';
+    porMoneda[m] = (porMoneda[m] || 0) + (Number(tx.monto) || 0);
   }
+  const partes = Object.entries(porMoneda).filter(([, v]) => v > 0)
+    .map(([m, v]) => plata(m === 'USD' ? v : Math.round(v), m));
   if (!partes.length) return null;
-  return h('div.small', { style: { marginTop: '12px', lineHeight: '1.5',
-                                   color: 'var(--amb)' } },
-    'Según lo que anotaste del banco, falta cargar ',
-    h('b', partes.join(' y ')),
-    ' de ' + [...nombres].join(' y '),
-    '. Este número no lo cuenta: un resumen es un total del período y no se ',
-    'puede repartir por día sin inventar cuándo gastaste.');
+  return h('div.small.mut', { style: { marginTop: '12px', lineHeight: '1.5' } },
+    'De eso, ', h('b', { style: { color: 'var(--tx)' } }, partes.join(' y ')),
+    ' es lo que anotaste del banco y todavía no está abierto compra por ',
+    'compra. Cuando importes el resumen se reemplaza solo por los consumos ',
+    'de verdad.');
 }
 
 export function deudaTotal(tarjetas, hoy) {

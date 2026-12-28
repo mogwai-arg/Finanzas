@@ -2505,6 +2505,16 @@ t('un gasto que nunca se pauso no esta en pausa nunca', () => {
   assert.equal(F.enPausa(null, '2027-01'), false);
 });
 
+t('un gasto fijo sin `activo` puesto sigue estando', () => {
+  // Con el filtro truthy desaparecia de Pagar —"lo busco y no esta"— y
+  // seguia contando en las proyecciones.
+  const sinCampo = { id: 'x', nombre: 'Luz', monto_estimado: 50000, moneda: 'ARS',
+                     dia_vencimiento: 10 };
+  assert.equal(F.recurrentesDelMes([sinCampo], [], '2027-01', d('2027-01-20')).length, 1);
+  assert.equal(F.recurrentesDelMes([{ ...sinCampo, activo: false }], [], '2027-01',
+                                   d('2027-01-20')).length, 0);
+});
+
 t('el mes pausado no vence ni cuenta como deuda', () => {
   const [r] = F.recurrentesDelMes([COLE], [], '2027-01', d('2027-01-20'));
   assert.equal(r.pausado, true);
@@ -2591,6 +2601,43 @@ t('una anotacion de un resumen que ya no esta en juego no cuenta', () => {
   // vence el 11/11. Lo anotado de agosto es historia.
   const dec = { v: { '2026-08': { ARS: { monto: 999999, cuando: '2026-08-02' } } } };
   assert.equal(F.faltaCargarDeResumenes(CARGADO, [TJF], dec, REF_F).total, 0);
+});
+
+t('viene con la fecha del cierre: el ultimo dia posible de esas compras', () => {
+  const dec = { v: { '2026-10': { ARS: { monto: 154298, cuando: '2026-10-02' } } } };
+  const f = F.faltaCargarDeResumenes(CARGADO, [TJF], dec, REF_F);
+  assert.equal(f.casos[0].fecha, '2026-10-01');
+});
+
+t('pero nunca en el futuro', () => {
+  // El resumen en curso cierra el 29/10. Un gasto con fecha de mañana
+  // ensucia el mes, los saldos y todo lo que corta por hoy.
+  const dec = { v: { '2026-11': { ARS: { monto: 70000, cuando: '2026-10-05' } } } };
+  const f = F.faltaCargarDeResumenes(CARGADO, [TJF], dec, REF_F);
+  assert.equal(f.casos[0].periodo, '2026-11');
+  assert.equal(f.casos[0].fecha, '2026-10-05');   // hoy, no el 29
+});
+
+t('un ajuste que ya puso la app no cuenta como cargado', () => {
+  // Si contara, taparia el agujero que el mismo mide: el calculo oscilaria
+  // entre "faltan 54.298" y "no falta nada" en cada pasada.
+  const dec = { v: { '2026-10': { ARS: { monto: 154298, cuando: '2026-10-02' } } } };
+  const conAjuste = [...CARGADO, { id: 'aj', account_id: 'v', tipo: 'gasto', moneda: 'ARS',
+                                   monto: 54298, fecha: '2026-10-01', cuotas: 1,
+                                   fuente: 'ajuste', externo_id: 'ajuste:v:2026-10:ARS' }];
+  const f = F.faltaCargarDeResumenes(conAjuste, [TJF], dec, REF_F);
+  assert.equal(f.total, 54298);
+  assert.equal(F.esAjusteDeResumen(conAjuste[1]), true);
+  assert.equal(F.esAjusteDeResumen(CARGADO[0]), false);
+});
+
+t('pero para todo lo demas es un gasto como cualquier otro', () => {
+  // Es el punto: que lo cuente el mes, el gasto con tarjetas y las
+  // estadisticas, no solo la ficha de la tarjeta.
+  const aj = { id: 'aj', account_id: 'v', tipo: 'gasto', moneda: 'ARS',
+               monto: 54298, fecha: '2026-10-01', cuotas: 1, fuente: 'ajuste' };
+  assert.equal(F.totalTarjetaEnPeriodo([...CARGADO, aj], TJF, '2026-10'), 154298);
+  assert.equal(F.gastoDeTarjetas([...CARGADO, aj], [TJF], d('2026-10-05')).ahora.total, 54298);
 });
 
 t('una tarjeta dada de baja no aporta', () => {

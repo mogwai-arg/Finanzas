@@ -450,37 +450,52 @@ export function tendenciaDeTarjetas(serie, { ventana = 4 } = {}) {
   };
 }
 
+/** Un gasto que puso la app para tapar lo que el resumen dice y no esta cargado. */
+export const esAjusteDeResumen = tx => tx && tx.fuente === 'ajuste';
+
 /**
- * Cuanto dicen los resumenes que no esta cargado.
+ * Lo que el resumen dice y no esta cargado, por tarjeta, periodo y moneda.
  *
- * Hay pantallas que NO pueden usar el numero del banco aunque exista, y no
- * por capricho: "Este mes" y "Gasto con las tarjetas" cuentan compras POR
- * FECHA —el dia que se hizo cada una— y un resumen es un total de un periodo,
- * sin fechas adentro. Repartirlo por dia seria inventar cuando se gasto.
- *
- * Lo que si se puede es decirlo. Un total que se sabe corto y se muestra como
- * si estuviera completo es peor que un total con una advertencia al pie: el
- * primero hace tomar decisiones, el segundo hace cargar el resumen.
+ * Es la materia prima del ajuste: el numero del banco menos lo que hay
+ * cargado de ese resumen. Los ajustes que ya puso la app NO cuentan como
+ * cargado —si contaran, taparian el agujero que ellos mismos miden y el
+ * calculo oscilaria entre existir y no existir—.
  *
  * Solo los dos resumenes en juego —el que se paga y el que esta en curso—,
  * que son los que el resto de la app mira. Una anotacion vieja de un resumen
  * ya pagado no es algo que falte cargar hoy.
+ *
+ * Lo cargado de MAS no entra. Es un problema, pero es otro: sobran consumos,
+ * y restarlos con un gasto en negativo seria tapar un error con otro.
  */
 export function faltaCargarDeResumenes(txs, tarjetas, declarados, ref = hoy(), moneda = 'ARS') {
+  const propios = (txs || []).filter(t => !esAjusteDeResumen(t));
   let total = 0;
   const casos = [];
   for (const t of (tarjetas || []).filter(x => x.tipo === 'credito' && x.activo !== false)) {
-    const pers = new Set();
+    const ciclos = [];
     const cerrado = resumenAPagar(t, ref);
-    if (cerrado) pers.add(periodo(cerrado.vence));
-    if (tieneCiclo(t)) pers.add(periodo(proximoCiclo(t, ref).vence));
-    for (const per of pers) {
-      const b = brechaDeTarjeta(txs, t, per, declarados, moneda);
-      // Solo lo que FALTA. Si hay cargado de mas, eso es otro problema —y lo
-      // dice el historial de resumenes—, no algo que este total se pierda.
+    if (cerrado) ciclos.push(cerrado);
+    if (tieneCiclo(t)) ciclos.push(proximoCiclo(t, ref));
+    const vistos = new Set();
+    for (const c of ciclos) {
+      const per = periodo(c.vence);
+      if (vistos.has(per)) continue;
+      vistos.add(per);
+      const b = brechaDeTarjeta(propios, t, per, declarados, moneda);
       if (b.banco == null || b.dif <= 0) continue;
       total += b.dif;
-      casos.push({ id: t.id, nombre: t.nombre, periodo: per, falta: round2(b.dif) });
+      casos.push({ id: t.id, nombre: t.nombre, periodo: per, moneda,
+                   falta: round2(b.dif),
+                   // Con fecha del cierre, que es el ultimo dia en que esas
+                   // compras pudieron hacerse. No se sabe el dia de cada una;
+                   // si se sabe que ninguna es posterior a este.
+                   //
+                   // Nunca en el futuro: el resumen en curso cierra el mes que
+                   // viene, y un gasto con fecha de mañana ensucia el mes,
+                   // los saldos y todo lo que corta por hoy. De ese, lo que el
+                   // banco ya vio se gasto hasta hoy.
+                   fecha: fechaISO(c.cierre > ref ? ref : c.cierre) });
     }
   }
   return { total: round2(total), casos };
@@ -1032,7 +1047,12 @@ export function recurrentesDelMes(recurrings, pagos, per, ref = hoy()) {
   const pagosIdx = {};
   for (const p of pagos) if (p.periodo === per) pagosIdx[p.recurring_id] = p;
   const [y, m] = per.split('-').map(Number);
-  return recurrings.filter(r => r.activo).map(r => {
+  // `r.activo !== false` y no `r.activo`, que es como mira el resto de la
+  // app. Con el truthy, un gasto fijo con `activo` en null —los que entraron
+  // antes de que esa columna existiera, o por una importacion— desaparecia de
+  // Pagar y seguia contando en las proyecciones: invisible donde se paga y
+  // presente donde se planifica, que es la peor combinacion posible.
+  return recurrings.filter(r => r.activo !== false).map(r => {
     const pago = pagosIdx[r.id] || null;
     const vence = diaSeguro(y, m - 1, r.dia_vencimiento);
     const pagado = !!(pago && pago.pagado_at);
