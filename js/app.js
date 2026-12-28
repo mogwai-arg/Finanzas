@@ -127,13 +127,27 @@ async function iniciar() {
   alCambiarRuta(() => { window.scrollTo(0, 0); render(); });
 
   // El primer arranque no tiene caché: ahí sí se espera a que baje todo.
+  let bajando;
   if (!habiaCache) {
     decirEstado('Trayendo tus datos…');
-    await sincronizar().catch(e => console.warn('sync', e));
+    bajando = sincronizar().catch(e => console.warn('sync', e));
+    await bajando;
     render();
   } else {
-    sincronizar().catch(e => console.warn('sync', e));
+    bajando = sincronizar().catch(e => console.warn('sync', e));
   }
+
+  // Los números del banco que ya estaban anotados antes de que el ajuste
+  // existiera no tienen quién los convierta: la sincronización corre al
+  // anotar y al importar, y esos dos momentos ya pasaron. Una vez por
+  // arranque los pone al día, que también cubre lo que haya anotado otro
+  // teléfono. Es idempotente: si no hay nada que cambiar, no escribe nada.
+  // Despues de que baje todo: sobre la cache sola se calcularia con datos
+  // de ayer y el ajuste quedaria de ayer hasta el proximo arranque.
+  bajando
+    .then(() => import('./ajuste-resumen.js'))
+    .then(m => m.sincronizarAjustes())
+    .catch(e => console.warn('ajustes', e));
 
   // La foto de los meses que vienen, para el aviso al teléfono. Se calcula acá
   // y no en el cron porque el cronograma de cuotas vive acá: una tercera copia
