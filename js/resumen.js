@@ -424,6 +424,16 @@ export function parsePegado(texto) {
 }
 
 /**
+ * La percepcion del 30% a cuenta de Ganancias sobre los consumos en dolares,
+ * y su devolucion. Son el mismo impuesto visto dos veces: el banco lo cobra
+ * al cerrar y lo reversa contra el pago si los dolares se pagan con dolares.
+ *
+ * El concepto viene como 'DB.RG 5617' y 'DEV.IMP.RG 5617' —a veces con dos
+ * espacios—, y el numero de resolucion es lo unico estable de los dos.
+ */
+export const esPercepcionDeGanancias = concepto => /RG\.?\s*5617/i.test(concepto || '');
+
+/**
  * Convierte los consumos en movimientos de la app.
  * Una compra en cuotas se guarda como UNA fila con el total y la cantidad
  * de cuotas, igual que el resto de la app — asi corregirla las corrige todas.

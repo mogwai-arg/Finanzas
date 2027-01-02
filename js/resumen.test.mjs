@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
   parseMonto, parseFecha, parsePeriodo, detectarEmisor, leerCiclo,
-  parseResumen, parsePegado, aMovimientos
+  parseResumen, parsePegado, aMovimientos, esPercepcionDeGanancias
 } from './resumen.js';
 
 const aca = dirname(fileURLToPath(import.meta.url));
@@ -483,6 +483,27 @@ t('una devolucion en dolares tambien', () => {
   igual(m.tipo, 'ingreso');
   igual(m.moneda, 'USD');
   igual(m.monto, 468.20);
+});
+
+t('la percepcion de Ganancias y su devolucion se reconocen por el numero', () => {
+  // Se escriben distinto en cada renglon y lo unico estable es el 5617.
+  igual(esPercepcionDeGanancias('DB.RG 5617'), true);
+  igual(esPercepcionDeGanancias('DEV.IMP.RG 5617'), true);
+  igual(esPercepcionDeGanancias('DEV.IMP.RG  5617'), true);
+  igual(esPercepcionDeGanancias('IVA RG 4240'), false);
+  igual(esPercepcionDeGanancias('IIBB PERCEP-CABA'), false);
+  igual(esPercepcionDeGanancias(''), false);
+  igual(esPercepcionDeGanancias(null), false);
+});
+
+t('y en el resumen de verdad son las dos lineas que se anulan', () => {
+  const r = parseResumen(VISA);
+  const gan = r.impuestos.filter(i => esPercepcionDeGanancias(i.concepto));
+  igual(gan.length, 2);
+  cerca(gan.reduce((a, i) => a + i.monto, 0), 1085.53 - 18324.50, 0.01);
+  // Y el resto de los impuestos no se toca.
+  igual(r.impuestos.filter(i => !esPercepcionDeGanancias(i.concepto)).length,
+        r.impuestos.length - 2);
 });
 
 console.log(`\n${ok} pruebas OK${fallo ? `, ${fallo} FALLAN` : ''}\n`);

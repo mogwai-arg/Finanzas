@@ -88,6 +88,11 @@ export function formCuenta(a = null) {
   // marino y en la pantalla eran tres rectangulos iguales: para distinguirlas
   // habia que leer el nombre. En la billetera se distinguen de un vistazo.
   let color = a?.color || PLASTICOS[0].hex;
+  // Sobre los consumos en dólares el banco cobra 30% a cuenta de Ganancias, y
+  // lo reversa si el resumen en dólares se paga con dólares. En el resumen de
+  // diciembre de 2026 eso son $587.568,89 de $1.200.170,16: importarlo como un
+  // gasto más dejaba a la app pidiendo medio millón que nadie iba a pagar.
+  const cDolares = h('input', { type: 'checkbox', checked: !!a?.dolares_con_dolares });
   bloqueCredito.append(
     h('div.fila', campo('Marca', c.marca), campo('Últimos 4', c.ultimos4)),
     h('div.f',
@@ -108,7 +113,16 @@ export function formCuenta(a = null) {
       filas,
       h('button.btn.sec', { style: { marginTop: '10px' },
         onclick: () => { ciclos.push({ cierre: '', vence: '' }); pintarCiclos(); } },
-        icono('mas', 16), 'Agregar un ciclo'))
+        icono('mas', 16), 'Agregar un ciclo')),
+    h('div.f',
+      h('label', { style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' } },
+        cDolares,
+        h('span', { style: { fontSize: '14.5px', color: 'var(--tx)' } },
+          'Los dólares los pago con dólares')),
+      h('div.small.mut', { style: { marginTop: '9px', lineHeight: '1.5' } },
+        'El banco cobra 30% a cuenta de Ganancias sobre los consumos en dólares y te lo ',
+        'devuelve cuando pagás esos dólares con dólares de la cuenta. Con esto tildado no ',
+        'se importa esa percepción ni su devolución: no es plata que se mueve.'))
   );
 
   // Lo que va a quedar la cuenta si se guarda asi, calculado con lo mismo que
@@ -211,6 +225,7 @@ export function formCuenta(a = null) {
           cierre_dia: esCredito ? (Number(c.cierre.value) || null) : null,
           vencimiento_dia: esCredito ? (Number(c.venc.value) || null) : null,
           ciclos: esCredito ? ciclos.filter(x => x.cierre && x.vence) : [],
+          dolares_con_dolares: esCredito ? cDolares.checked : null,
           saldo_inicial: esCredito ? 0 : num(c.saldo.value),
           saldo_al: esCredito ? null : (c.saldoAl.value || hoyISO()),
           // A que hora se miro el banco. Un movimiento del mismo dia que el

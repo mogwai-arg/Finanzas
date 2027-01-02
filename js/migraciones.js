@@ -18,6 +18,7 @@
 export const MIGRACION = {
   accounts: {
     ciclos: '006_faltantes.sql',
+    dolares_con_dolares: '025_dolares_con_dolares.sql',
     saldo_al: '004_transferencias.sql',
     saldo_inicial: '004_transferencias.sql',
     saldo_visto_at: '023_saldo_visto.sql',

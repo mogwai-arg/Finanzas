@@ -10,7 +10,8 @@ import { h, icono, hoja, aviso, campo, select } from '../ui.js';
 import { state, guardar, guardarVarios } from '../db.js';
 import { sincronizarAjustes } from '../ajuste-resumen.js';
 import * as F from '../finance.js';
-import { parseResumen, parsePegado, aMovimientos } from '../resumen.js';
+import { parseResumen, parsePegado, aMovimientos,
+         esPercepcionDeGanancias } from '../resumen.js';
 import { plata, aFecha } from '../formato.js';
 
 const MARCAS = { visa: 'Visa', mastercard: 'Mastercard', amex: 'Amex' };
@@ -314,6 +315,12 @@ export function formImportarResumen(yaBajado = null) {
 
     // Los impuestos y percepciones también se pagan: entran como un gasto más.
     for (const i of r.impuestos) {
+      // Menos uno. La percepción del 30% a cuenta de Ganancias sobre los
+      // consumos en dólares no se paga si el resumen en dólares se paga con
+      // dólares: el banco la reversa contra el pago y la devuelve en el
+      // resumen siguiente. Son dos renglones que se anulan, y mientras tanto
+      // la app pedía medio millón que nadie iba a pagar.
+      if (cuenta.dolares_con_dolares && esPercepcionDeGanancias(i.concepto)) continue;
       const id = `${r.marca}:${r.ciclo?.cierre || ''}:imp:${i.fecha}:${i.concepto}:${i.monto}`;
       if (state.transactions.some(t => t.externo_id === id)) continue;
       // Una devolución viene en negativo en el resumen, pero un movimiento
