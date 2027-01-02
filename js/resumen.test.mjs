@@ -16,6 +16,7 @@ const aca = dirname(fileURLToPath(import.meta.url));
 const leer = n => readFileSync(join(aca, 'fixtures', n), 'utf8');
 const VISA = leer('resumen-visa.txt');
 const MC   = leer('resumen-mastercard.txt');
+const DOL  = leer('resumen-visa-dolares.txt');
 
 let ok = 0, fallo = 0;
 const t = (n, fn) => { try { fn(); console.log('  ok  ' + n); ok++; }
@@ -504,6 +505,65 @@ t('y en el resumen de verdad son las dos lineas que se anulan', () => {
   // Y el resto de los impuestos no se toca.
   igual(r.impuestos.filter(i => !esPercepcionDeGanancias(i.concepto)).length,
         r.impuestos.length - 2);
+});
+
+console.log('El resumen de diciembre, entero');
+
+// El que destapo todo: mitad de los consumos en dolares, una compra anulada,
+// una devolucion en dolares y la percepcion de Ganancias de medio millon.
+t('suma exactamente lo que dice el pie del resumen', () => {
+  const r = parseResumen(DOL);
+  const ars = r.consumos.reduce((a, c) => a + (c.ars || 0), 0);
+  const usd = r.consumos.reduce((a, c) => a + (c.usd || 0), 0);
+  cerca(ars, 592901.14);            // 'TARJETA 9817 Total Consumos'
+  cerca(usd, 1214.17);
+  cerca(ars + r.impuestos.filter(i => i.fecha === '2026-12-30')
+                         .reduce((a, i) => a + i.monto, 0), 1200170.16);
+  igualJSON(r.total, { ars: 1200170.16, usd: 1214.17 });
+  igualJSON(r.saldoAnterior, { ars: 506065.36, usd: 49.11 });
+  igual(r.pagoMinimo, 737380);
+});
+
+t('y lee las seis fechas del ciclo', () => {
+  igualJSON(parseResumen(DOL).ciclo, {
+    cierreAnterior: '2026-11-26', vencimientoAnterior: '2026-12-04',
+    cierre: '2026-12-30', vencimiento: '2027-01-08',
+    cierreProximo: '2027-01-28', vencimientoProximo: '2027-02-05' });
+});
+
+t('la compra del dia del cierre anterior es de ESTE resumen', () => {
+  // El resumen anterior cerro el 26-11 y las compras del 26-11 estan aca.
+  const r = parseResumen(DOL);
+  igual(r.consumos.filter(c => c.fecha === '2026-11-26').length, 3);
+});
+
+t('los consumos en dolares no se leen como pesos', () => {
+  // 'APPLE.COM/BILL MMQHAAB50USD 11,95 669973 11,95' venia partido en dos
+  // renglones por el extractor del PDF y entraba como 11,95 PESOS.
+  const m = aMovimientos(parseResumen(DOL), 'tj');
+  igual(m.filter(x => x.moneda === 'USD').length, 13);
+  igual(m.filter(x => x.moneda === 'ARS' && x.monto < 1000).length, 0);
+});
+
+t('la compra anulada y la devolucion en dolares entran como ingreso', () => {
+  const m = aMovimientos(parseResumen(DOL), 'tj');
+  const dev = m.filter(x => x.tipo === 'ingreso');
+  igual(dev.length, 2);
+  igual(dev[0].monto, 92807);    igual(dev[0].moneda, 'ARS');
+  igual(dev[1].monto, 468.20);   igual(dev[1].moneda, 'USD');
+  // Y con el signo puesto, cada moneda da el subtotal del banco.
+  const neto = mon => m.filter(x => x.moneda === mon)
+    .reduce((a, x) => a + (x.tipo === 'ingreso' ? -x.monto : x.monto), 0);
+  cerca(neto('ARS'), 592901.14);
+  cerca(neto('USD'), 1214.17);
+});
+
+t('la percepcion de Ganancias de este resumen son 587.568,89', () => {
+  const r = parseResumen(DOL);
+  const g = r.impuestos.filter(i => esPercepcionDeGanancias(i.concepto));
+  igual(g.length, 2);                                   // la del cierre y la devolucion del mes pasado
+  cerca(g.find(i => i.monto > 0).monto, 587568.89);
+  cerca(g.find(i => i.monto < 0).monto, -17669.66);
 });
 
 console.log(`\n${ok} pruebas OK${fallo ? `, ${fallo} FALLAN` : ''}\n`);

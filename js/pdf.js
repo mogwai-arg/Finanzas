@@ -118,19 +118,36 @@ async function leer(datos, { alAvanzar, clave, conWorker }) {
     const contenido = await pagina.getTextContent();
 
     // Se agrupa por la coordenada vertical: todo lo que está a la misma
-    // altura es una línea. Se redondea porque dos pedazos de la misma fila
-    // pueden diferir en decimos de punto.
-    const filas = new Map();
+    // altura es una línea. Dos pedazos de la misma fila pueden diferir en
+    // décimos de punto, así que hay que juntar por CERCANÍA y no por un
+    // casillero redondeado.
+    //
+    // Antes era `Math.round(y / 2) * 2`, y eso parte filas en el borde del
+    // casillero: en el resumen de diciembre, 'MMQHGJ650USD' quedó en y=133,2
+    // y su comprobante '669973' en y=132,9 —tres décimos— y cayeron en 134 y
+    // en 132. La línea se partió en dos, el renglón perdió el importe en
+    // dólares y el consumo entró como si fueran 11,95 PESOS. Pasaba en
+    // cualquier fila cuyos textos cayeran a los dos lados de un número par,
+    // o sea más o menos una de cada dos.
+    //
+    // Los renglones del resumen están a unos 16 puntos: con 2,5 no hay forma
+    // de pegar dos distintos.
+    const JUNTOS = 2.5;
+    const pedacitos = [];
     for (const it of contenido.items) {
       if (!it.str) continue;
-      const y = Math.round(it.transform[5] / 2) * 2;
-      const x = it.transform[4];
-      if (!filas.has(y)) filas.set(y, []);
-      filas.get(y).push({ x, texto: it.str, ancho: it.width || 0 });
+      pedacitos.push({ y: it.transform[5], x: it.transform[4],
+                       texto: it.str, ancho: it.width || 0 });
+    }
+    pedacitos.sort((a, b) => b.y - a.y);   // de arriba hacia abajo
+    const ordenadas = [];
+    for (const p of pedacitos) {
+      const ultima = ordenadas[ordenadas.length - 1];
+      if (ultima && ultima.y - p.y <= JUNTOS) ultima.pedazos.push(p);
+      else ordenadas.push({ y: p.y, pedazos: [p] });
     }
 
-    const ordenadas = [...filas.entries()].sort((a, b) => b[0] - a[0]);   // de arriba hacia abajo
-    for (const [, pedazos] of ordenadas) {
+    for (const { pedazos } of ordenadas) {
       pedazos.sort((a, b) => a.x - b.x);
       let linea = '';
       let anterior = null;
