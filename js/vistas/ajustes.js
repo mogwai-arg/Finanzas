@@ -57,6 +57,17 @@ export function vistaAjustes(root) {
           h('div.av', icono('sync', 17)),
           h('div.m', h('div.t', 'Sincronizar ahora'),
             h('div.s', cola ? `${cola} cambios esperando` : 'Todo subido')),
+          h('span.chev', icono('chev', 15))),
+        // La sincronización normal pide solo lo que cambió, y de eso no forma
+        // parte lo que se BORRÓ: una fila eliminada desde afuera —el editor de
+        // la base— seguía apareciendo acá para siempre. Esto pide todo de nuevo.
+        h('button.li', { onclick: async () => {
+          aviso('Bajando todo…');
+          await sincronizar({ completa: true });
+          aviso('Listo, quedó lo que hay en el servidor'); } },
+          h('div.av', icono('baja', 17)),
+          h('div.m', h('div.t', 'Volver a bajar todo'),
+            h('div.s', 'Si borraste algo fuera de la app')),
           h('span.chev', icono('chev', 15))))),
 
     h('section',
