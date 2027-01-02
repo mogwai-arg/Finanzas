@@ -467,13 +467,18 @@ export function aMovimientos(resumen, accountId = null) {
     // por importe, y el de la cuota no es el de la compra.
     const dela = c.usd != null ? c.usd : c.ars;
     const monto = c.cuota ? round2(dela * c.cuota.total) : dela;
+    // Una compra anulada vuelve en el mismo resumen con el importe en negativo,
+    // debajo del cobro. Un movimiento guarda siempre importes positivos —de eso
+    // se encarga `filas.js`— asi que el signo tiene que vivir en el tipo: sin
+    // esto la devolucion entraba como un segundo gasto y la compra salia el
+    // doble. Los impuestos ya lo hacian bien; los consumos no.
     return {
       fecha: c.fecha,
       descripcion: c.comercio,
       comercio: c.comercio,
-      monto,
+      monto: Math.abs(monto),
       moneda: c.usd != null ? 'USD' : 'ARS',
-      tipo: 'gasto',
+      tipo: monto < 0 ? 'ingreso' : 'gasto',
       cuotas: c.cuota ? c.cuota.total : 1,
       account_id: accountId,
       fuente: 'resumen',

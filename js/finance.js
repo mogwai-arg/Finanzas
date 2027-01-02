@@ -52,16 +52,22 @@ function diaSeguro(y, m, dia) {
 /**
  * Fecha de cierre del resumen al que entra una compra hecha el dia `fecha`.
  *
- * El dia del cierre entra ENTERO en el resumen que cierra. "Cierra el 5"
- * quiere decir que el resumen llega hasta el 5 inclusive, no hasta el 4: una
- * compra del 5 a la mañana sale en ese resumen. Con `>=` se iba al siguiente,
- * y ademas el resumen que acababa de cerrar desaparecia de la pantalla el
- * mismo dia que habia que empezar a pagarlo.
+ * Una COMPRA del dia del cierre sale en el resumen SIGUIENTE: se presenta
+ * despues de que el banco corto. Lo dicen los resumenes de Galicia, dos veces:
+ * el que cerro el 29 de octubre no trae las compras del 29 —las trae el de
+ * noviembre— y el que cerro el 26 de noviembre tampoco las del 26, que estan
+ * en el de diciembre.
+ *
+ * `inclusive` es para lo otro: los cargos que pone el banco al cerrar
+ * —percepciones, IVA, la devolucion de Ganancias— llevan la fecha del cierre
+ * y SI entran en el resumen que cierra ese dia. Y para preguntar que ciclo
+ * esta en curso, donde el dia del cierre el resumen en curso todavia es el que
+ * cierra hoy, no el del mes que viene.
  */
-export function cierreDeCompra(fecha, cierreDia) {
+export function cierreDeCompra(fecha, cierreDia, { inclusive = false } = {}) {
   const y = fecha.getFullYear(), m = fecha.getMonth();
   let cierre = diaSeguro(y, m, cierreDia);
-  if (fecha > cierre) cierre = diaSeguro(y, m + 1, cierreDia);
+  if (inclusive ? fecha > cierre : fecha >= cierre) cierre = diaSeguro(y, m + 1, cierreDia);
   return cierre;
 }
 
@@ -113,11 +119,13 @@ const diaVenc = t => (diaDelMes(t.vencimiento_dia) ? Number(t.vencimiento_dia) :
 export const tieneCiclo = t =>
   !!((t.ciclos || []).some(c => c && c.cierre) || diaDelMes(t.cierre_dia));
 
-/** Ciclo al que entra una compra: el primero que cierra ese dia o despues. */
-export function cicloDeCompra(fecha, tarjeta) {
+/**
+ * Ciclo al que entra una compra: el primero que cierra DESPUES de ese dia.
+ * Con `inclusive`, el que cierra ese mismo dia. Ver `cierreDeCompra`.
+ */
+export function cicloDeCompra(fecha, tarjeta, { inclusive = false } = {}) {
   for (const c of ciclosOrdenados(tarjeta)) {
-    // <= y no <: el dia del cierre entra entero en el resumen que cierra.
-    if (fecha <= c.cierre) {
+    if (inclusive ? fecha <= c.cierre : fecha < c.cierre) {
       return { cierre: c.cierre,
                vence: c.vence || vencimientoDeCierre(c.cierre, diaVenc(tarjeta)),
                declarado: true };
@@ -125,10 +133,24 @@ export function cicloDeCompra(fecha, tarjeta) {
   }
   // Fuera de los ciclos conocidos: se vuelve al dia fijo, marcando que es
   // una estimacion y no un dato del banco.
-  const cierre = cierreDeCompra(fecha, diaCierre(tarjeta));
+  const cierre = cierreDeCompra(fecha, diaCierre(tarjeta), { inclusive });
   return { cierre, vence: vencimientoDeCierre(cierre, diaVenc(tarjeta)),
            declarado: false };
 }
+
+/**
+ * Un cargo que puso el banco y no una compra: percepciones, IVA, la
+ * devolucion de Ganancias. Vienen con la fecha del cierre y pertenecen a ese
+ * resumen, mientras que una compra del mismo dia ya es del siguiente.
+ *
+ * Los impuestos se reconocen por la llave que les pone el importador, que es
+ * lo unico que distingue de donde salio cada fila. El ajuste —lo que el banco
+ * dijo y todavia no esta abierto compra por compra— va con ellos: no es una
+ * compra de ese dia, ES el resumen, y se fecha justamente el dia del cierre.
+ */
+export const esCargoDelBanco = tx =>
+  !!tx && ((tx.fuente === 'resumen' && /:imp:/.test(tx.externo_id || '')) ||
+           tx.fuente === 'ajuste');
 
 /**
  * El resumen CERRADO que todavia no vencio, si hay uno.
@@ -171,7 +193,10 @@ export function resumenAPagar(tarjeta, ref = hoy()) {
 
 /** Proximo cierre y vencimiento a partir de una fecha de referencia. */
 export function proximoCiclo(tarjeta, ref = hoy()) {
-  const { cierre, vence, declarado } = cicloDeCompra(ref, tarjeta);
+  // El dia del cierre el ciclo en curso es el que cierra hoy: 'cierra en 0
+  // dias' y no 'en 29'. Lo que se compre hoy ya es del que viene, pero eso lo
+  // decide `cronograma`, no esta pantalla.
+  const { cierre, vence, declarado } = cicloDeCompra(ref, tarjeta, { inclusive: true });
   return { cierre, vence, declarado,
            diasACierre: dias(ref, cierre), diasAVencimiento: dias(ref, vence) };
 }
@@ -226,7 +251,7 @@ export function cronograma(tx, tarjeta, ref = hoy()) {
   }
   // La primera cuota cae en el ciclo que corresponda; de ahi en adelante se
   // avanza de a un mes desde ESE cierre, no desde el dia fijo de la tarjeta.
-  const primero = cicloDeCompra(fecha, tarjeta);
+  const primero = cicloDeCompra(fecha, tarjeta, { inclusive: esCargoDelBanco(tx) });
   const diaBase = primero.cierre.getDate();
   for (let k = 0; k < n; k++) {
     let cierre, vence, declarado;
@@ -254,10 +279,15 @@ export function totalTarjetaEnPeriodo(txs, tarjeta, per, moneda = 'ARS', { desde
   for (const tx of txs) {
     if (tx.account_id !== tarjeta.id) continue;
     if (monedaDe(tx) !== moneda) continue;
-    if (tx.tipo !== 'gasto') continue;
+    // Una compra anulada y una devolucion de impuesto vienen en el mismo
+    // resumen que el cobro y lo bajan: son plata que la tarjeta NO cobra. Un
+    // pago del resumen no entra aca —esos son transferencias a la tarjeta, y
+    // los cuenta `pagadoDeResumen`—, asi que restarlas no descuenta dos veces.
+    const signo = tx.tipo === 'ingreso' ? -1 : 1;
+    if (tx.tipo !== 'gasto' && tx.tipo !== 'ingreso') continue;
     if (corte && parseFecha(tx.fecha) <= corte) continue;
     for (const c of cronograma(tx, tarjeta)) {
-      if (c.periodoVenc === per) total += c.monto;
+      if (c.periodoVenc === per) total += signo * c.monto;
     }
   }
   return round2(total);
@@ -1235,10 +1265,16 @@ function mismoComercio(a, b) {
   return x.startsWith(y) || y.startsWith(x);
 }
 
-export function duplicadoManual(tx, existentes, { dias = 4, centavos = 1 } = {}) {
+export function duplicadoManual(tx, existentes, { dias = 4, centavos = null } = {}) {
   const monto = Math.abs(Number(tx.monto) || 0);
   if (!monto) return null;
   const f = parseFecha(tx.fecha);
+  // Un peso de diferencia es redondeo; un dolar de diferencia son mil quinientos
+  // pesos y dos cosas distintas. Con el mismo margen para las dos monedas, un
+  // Microsoft de USD 11,86 se comio un Apple de USD 11,95 cargado a mano: quedo
+  // una sola fila, con el importe y el nombre del Apple y el numero del Microsoft.
+  const margen = centavos != null ? centavos
+               : ((tx.moneda || 'ARS') === 'ARS' ? 1 : 0.01);
 
   return existentes.find(e => {
     if (e.id === tx.id) return null;
@@ -1247,7 +1283,7 @@ export function duplicadoManual(tx, existentes, { dias = 4, centavos = 1 } = {})
     if ((e.moneda || 'ARS') !== (tx.moneda || 'ARS')) return false;
     // Una cuenta distinta es otro movimiento; sin cuenta, se le da el beneficio de la duda.
     if (e.account_id && tx.account_id && e.account_id !== tx.account_id) return false;
-    if (Math.abs(Math.abs(Number(e.monto) || 0) - monto) > centavos) return false;
+    if (Math.abs(Math.abs(Number(e.monto) || 0) - monto) > margen) return false;
     return Math.abs((parseFecha(e.fecha) - f) / 86400000) <= dias;
   }) || null;
 }

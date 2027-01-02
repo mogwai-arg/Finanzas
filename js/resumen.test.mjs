@@ -455,5 +455,35 @@ t('un consumo de un solo pago sigue llevando el cierre en la llave', () => {
   distinto(uno('2026-10-01').externo_id, uno('2026-11-01').externo_id);
 });
 
+t('una compra anulada entra como ingreso, no como un segundo gasto', () => {
+  // El resumen de diciembre traia 'help hbomax com 92.807,00' y debajo
+  // 'help hbomax com -92.807,00': la cobraron y la devolvieron el mismo dia.
+  // Entraban las dos como gasto y la compra salia 185.614 en vez de cero.
+  const dos = aMovimientos({
+    marca: 'visa', ciclo: { cierre: '2026-12-30' },
+    consumos: [
+      { fecha: '2026-12-02', comercio: 'help hbomax com', comprobante: '855317',
+        cuota: null, ars: 92807, usd: null },
+      { fecha: '2026-12-02', comercio: 'help hbomax com', comprobante: '855318',
+        cuota: null, ars: -92807, usd: null }] }, 'tj');
+  igual(dos[0].tipo, 'gasto');
+  igual(dos[1].tipo, 'ingreso');
+  igual(dos[1].monto, 92807);
+  const neto = dos.reduce((a, m) => a + (m.tipo === 'ingreso' ? -m.monto : m.monto), 0);
+  igual(neto, 0);
+  distinto(dos[0].externo_id, dos[1].externo_id);
+});
+
+t('una devolucion en dolares tambien', () => {
+  // 'AGENCIA DE VIAJES USD 468,20 → -468,20'.
+  const m = aMovimientos({
+    marca: 'visa', ciclo: { cierre: '2026-12-30' },
+    consumos: [{ fecha: '2026-12-04', comercio: 'AGENCIA DE VIAJES',
+                 comprobante: '817729', cuota: null, ars: null, usd: -468.20 }] }, 'tj')[0];
+  igual(m.tipo, 'ingreso');
+  igual(m.moneda, 'USD');
+  igual(m.monto, 468.20);
+});
+
 console.log(`\n${ok} pruebas OK${fallo ? `, ${fallo} FALLAN` : ''}\n`);
 process.exit(fallo ? 1 : 0);

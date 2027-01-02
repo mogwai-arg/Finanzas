@@ -159,6 +159,23 @@ t('no toca los que ya vinieron de un origen automático', () => {
   assert.equal(d, null);          // ese ya se deduplica por su identificador
 });
 
+t('en dólares nueve centavos ya son otra compra', () => {
+  // Con un dólar de margen, un Microsoft de 11,86 adoptó un Apple de 11,95
+  // cargado a mano: quedó una fila sola, con el nombre y el importe del Apple.
+  const apple = [{ id: 'm9', fuente: 'manual', tipo: 'gasto', moneda: 'USD',
+    monto: 11.95, fecha: '2026-12-04', account_id: 'visa', comercio: 'Apple' }];
+  const micro = { monto: 11.86, fecha: '2026-12-04', tipo: 'gasto',
+    moneda: 'USD', account_id: 'visa', comercio: 'Microsoft*Xbox' };
+  assert.equal(F.duplicadoManual(micro, apple), null);
+  assert.equal(F.duplicadoManual({ ...micro, monto: 11.95 }, apple)?.id, 'm9');
+});
+
+t('en pesos el peso de redondeo se sigue perdonando', () => {
+  const d = F.duplicadoManual({ monto: 45300.6, fecha: '2026-08-28', tipo: 'gasto',
+    moneda: 'ARS', account_id: 'visa' }, MANUAL);
+  assert.equal(d?.id, 'm1');
+});
+
 t('un dia de cierre que no es un dia del mes no sirve', () => {
   assert.equal(F.diaDelMes(5), true);
   assert.equal(F.diaDelMes('31'), true);
@@ -179,19 +196,39 @@ t('compra el 05/09 cierra el 20/09 y vence el 30/09', () => {
   assert.equal(F.fechaISO(c), '2026-09-20');
   assert.equal(F.fechaISO(F.vencimientoDeCierre(c, 30)), '2026-09-30');
 });
-t('el dia del cierre entra ENTERO en el resumen que cierra', () => {
-  // "Cierra el 20" es hasta el 20 inclusive, no hasta el 19: una compra del
-  // 20 a la mañana sale en ese resumen. Antes se iba al siguiente.
-  assert.equal(F.fechaISO(F.cierreDeCompra(d('2026-09-20'), 20)), '2026-09-20');
-  assert.equal(F.fechaISO(F.cierreDeCompra(d('2026-09-21'), 20)), '2026-10-20');
+t('una compra del dia del cierre sale en el resumen SIGUIENTE', () => {
+  // Aca decia lo contrario —"el 20 entra entero en el resumen que cierra el
+  // 20"— y los resumenes de Galicia dicen que no, dos veces: el que cerro el
+  // 29 de octubre no trae las compras del 29 y el que cerro el 26 de
+  // noviembre no trae las del 26. Las dos estan en el resumen de despues.
+  assert.equal(F.fechaISO(F.cierreDeCompra(d('2026-09-20'), 20)), '2026-10-20');
+  assert.equal(F.fechaISO(F.cierreDeCompra(d('2026-09-19'), 20)), '2026-09-20');
+  // Los cargos que pone el banco AL cerrar —percepciones, IVA— si llevan la
+  // fecha del cierre y son de ese resumen.
+  assert.equal(F.fechaISO(F.cierreDeCompra(d('2026-09-20'), 20, { inclusive: true })), '2026-09-20');
 });
 
 t('y con un ciclo declarado, igual', () => {
   const t2 = { tipo: 'credito', cierre_dia: 5, vencimiento_dia: 10,
                ciclos: [{ cierre: '2026-09-05', vence: '2026-09-10' },
                         { cierre: '2026-10-05', vence: '2026-10-10' }] };
-  assert.equal(F.fechaISO(F.cicloDeCompra(d('2026-09-05'), t2).cierre), '2026-09-05');
-  assert.equal(F.fechaISO(F.cicloDeCompra(d('2026-09-06'), t2).cierre), '2026-10-05');
+  assert.equal(F.fechaISO(F.cicloDeCompra(d('2026-09-04'), t2).cierre), '2026-09-05');
+  assert.equal(F.fechaISO(F.cicloDeCompra(d('2026-09-05'), t2).cierre), '2026-10-05');
+  assert.equal(F.fechaISO(F.cicloDeCompra(d('2026-09-05'), t2, { inclusive: true }).cierre), '2026-09-05');
+});
+
+t('la percepcion del cierre queda en su resumen y la compra del mismo dia no', () => {
+  const tj = { id: 'tj', tipo: 'credito', cierre_dia: 5, vencimiento_dia: 10,
+               ciclos: [{ cierre: '2026-11-26', vence: '2026-12-04' },
+                        { cierre: '2026-12-30', vence: '2027-01-08' }] };
+  const compra = { fecha: '2026-11-26', monto: 37500, cuotas: 1, fuente: 'resumen',
+                   externo_id: 'visa:2026-12-30:2026-11-26:023526:37500' };
+  const iva = { fecha: '2026-11-26', monto: 10495.93, cuotas: 1, fuente: 'resumen',
+                externo_id: 'visa:2026-11-26:imp:2026-11-26:IVA RG 4240:10495.93' };
+  assert.equal(F.esCargoDelBanco(iva), true);
+  assert.equal(F.esCargoDelBanco(compra), false);
+  assert.equal(F.cronograma(compra, tj, d('2027-01-02'))[0].periodoVenc, '2027-01');
+  assert.equal(F.cronograma(iva, tj, d('2027-01-02'))[0].periodoVenc, '2026-12');
 });
 
 console.log('El resumen cerrado no se puede evaporar');
@@ -797,13 +834,17 @@ t('una compra antes del cierre entra en ese resumen', () => {
   assert.equal(F.fechaISO(c.vence), '2026-09-04');
   assert.equal(c.declarado, true);
 });
-t('una compra el dia del cierre entra en ESE resumen, no en el siguiente', () => {
-  // El cierre contempla todo el dia: el resumen que cierra el 27 llega hasta
-  // el 27 inclusive. Antes se iba al de octubre y ademas ese mismo dia el
-  // resumen recien cerrado se evaporaba de la pantalla.
+t('una compra el dia del cierre entra en el resumen SIGUIENTE', () => {
+  // Decia lo contrario, por miedo a que el resumen recien cerrado se evaporara
+  // de la pantalla ese mismo dia. De eso se ocupa `resumenAPagar`, que lo
+  // sostiene hasta que cierra el que sigue; y lo que hace el banco —dos
+  // resumenes de Galicia a la vista— es mandar la compra del dia del cierre al
+  // resumen de despues.
   const c = F.cicloDeCompra(d('2026-08-27'), GALICIA);
-  assert.equal(F.fechaISO(c.cierre), '2026-08-27');
-  assert.equal(F.fechaISO(F.cicloDeCompra(d('2026-08-28'), GALICIA).cierre), '2026-10-01');
+  assert.equal(F.fechaISO(c.cierre), '2026-10-01');
+  assert.equal(F.fechaISO(F.cicloDeCompra(d('2026-08-26'), GALICIA).cierre), '2026-08-27');
+  // Y el resumen que cerro el 27 sigue ahi para pagarlo.
+  assert.equal(F.fechaISO(F.resumenAPagar(GALICIA, d('2026-08-27')).cierre), '2026-08-27');
 });
 t('el 30 de agosto NO cierra el 27 de septiembre: cierra el 1 de octubre', () => {
   // con cierre_dia = 27 la cuenta daria 2026-09-27, que no existe como cierre
