@@ -170,6 +170,22 @@ t('en dólares nueve centavos ya son otra compra', () => {
   assert.equal(F.duplicadoManual({ ...micro, monto: 11.95 }, apple)?.id, 'm9');
 });
 
+t('una suscripción anotada a mano se reconoce aunque el banco la fechara después', () => {
+  // Apple manda el mail el 4 y el banco la cobra el 28 del mes anterior: son
+  // seis días y quedaban las dos filas, una en cada moneda y las dos en la
+  // tarjeta. Tiene que ser el mismo comercio, el mismo importe y la misma
+  // moneda; si no, siguen siendo cuatro días.
+  const mano = [{ id: 'm8', fuente: 'manual', tipo: 'gasto', moneda: 'USD',
+    monto: 2.99, fecha: '2026-12-04', account_id: 'visa', comercio: 'Apple' }];
+  const delBanco = { monto: 2.99, fecha: '2026-11-28', tipo: 'gasto', moneda: 'USD',
+    account_id: 'visa', comercio: 'APPLE.COM/BILL MMQHAAAA0' };
+  assert.equal(F.duplicadoManual(delBanco, mano)?.id, 'm8');
+  // Otro comercio por el mismo importe, no.
+  assert.equal(F.duplicadoManual({ ...delBanco, comercio: 'OPENAI' }, mano), null);
+  // Y un mes entero sigue siendo otra compra: es la suscripción del mes que viene.
+  assert.equal(F.duplicadoManual({ ...delBanco, fecha: '2026-11-04' }, mano), null);
+});
+
 t('en pesos el peso de redondeo se sigue perdonando', () => {
   const d = F.duplicadoManual({ monto: 45300.6, fecha: '2026-08-28', tipo: 'gasto',
     moneda: 'ARS', account_id: 'visa' }, MANUAL);

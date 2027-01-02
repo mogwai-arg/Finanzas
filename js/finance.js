@@ -1265,7 +1265,8 @@ function mismoComercio(a, b) {
   return x.startsWith(y) || y.startsWith(x);
 }
 
-export function duplicadoManual(tx, existentes, { dias = 4, centavos = null } = {}) {
+export function duplicadoManual(tx, existentes,
+                                { dias = 4, diasConComercio = 12, centavos = null } = {}) {
   const monto = Math.abs(Number(tx.monto) || 0);
   if (!monto) return null;
   const f = parseFecha(tx.fecha);
@@ -1284,7 +1285,13 @@ export function duplicadoManual(tx, existentes, { dias = 4, centavos = null } = 
     // Una cuenta distinta es otro movimiento; sin cuenta, se le da el beneficio de la duda.
     if (e.account_id && tx.account_id && e.account_id !== tx.account_id) return false;
     if (Math.abs(Math.abs(Number(e.monto) || 0) - monto) > margen) return false;
-    return Math.abs((parseFecha(e.fecha) - f) / 86400000) <= dias;
+    // Las suscripciones se anotan a mano el dia que llega el mail de Apple o
+    // de Google, y el banco las fecha cuando se las cobra: cuatro dias no
+    // alcanzan y quedaban las dos filas. Con el mismo comercio, el mismo
+    // importe y la misma moneda, doce dias no confunden nada —y aun asi la
+    // importacion las muestra en la lista donde se confirma de a una—.
+    const tope = mismoComercio(e, tx) ? Math.max(dias, diasConComercio) : dias;
+    return Math.abs((parseFecha(e.fecha) - f) / 86400000) <= tope;
   }) || null;
 }
 
